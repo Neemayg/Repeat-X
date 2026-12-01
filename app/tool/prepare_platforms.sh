@@ -37,4 +37,15 @@ add_plist_key NSPhotoLibraryUsageDescription "RepeatX reads photos of question p
 f=android/build.gradle.kts; [ -f "$f" ] || f=android/build.gradle
 grep -q lintVital "$f" || printf '\nsubprojects {\n    tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }\n}\n' >> "$f"
 
+# ML Kit references optional Chinese/Japanese/Korean/Devanagari models we
+# don't bundle; tell the Android shrinker (R8) they're intentionally absent.
+RULES=android/app/proguard-rules.pro
+touch "$RULES"
+grep -q "mlkit.vision.text.chinese" "$RULES" || cat >> "$RULES" <<'PRO'
+-dontwarn com.google.mlkit.vision.text.chinese.**
+-dontwarn com.google.mlkit.vision.text.devanagari.**
+-dontwarn com.google.mlkit.vision.text.japanese.**
+-dontwarn com.google.mlkit.vision.text.korean.**
+PRO
+
 echo "Platforms ready (iOS minimum ${IOS_MIN})."
