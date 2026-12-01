@@ -57,7 +57,7 @@ class OcrService {
       final png = await uiImage.toByteData(format: ui.ImageByteFormat.png);
       uiImage.dispose();
       if (png == null) return '';
-      return image(png.buffer.asUint8List(), extension: 'png');
+      return await image(png.buffer.asUint8List(), extension: 'png');
     } finally {
       img.dispose();
     }
