@@ -57,9 +57,10 @@ void main() {
     qs.firstWhere((q) => q['number'] == '14b')['confidence'] = 0.95;
     final issues = validatePaper(parsePaperExtraction(json, paperId: 'p1', subjectId: 's1'));
     expect(issues.where((i) => i.level == IssueLevel.check), isEmpty, reason: issues.join('\n'));
-    // 12b is pipelining (Unit 2) in Q12's slot — real papers do this; it's only a hint.
-    final hint = issues.singleWhere((i) => i.questionNumber == '12b');
+    // 12a is RISC/CISC (Unit 1) in Q12's Unit 2 slot — real 2024 paper does this; only a hint.
+    final hint = issues.singleWhere((i) => i.questionNumber == '12a');
     expect(hint.level, IssueLevel.info);
+    expect(issues.where((i) => i.questionNumber == '12b'), isEmpty);
   });
 
   test('sub-marks that do not add up are flagged', () {
