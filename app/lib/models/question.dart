@@ -13,6 +13,15 @@ enum SourceKind {
   const SourceKind(this.weight, this.short);
   final double weight;
   final String short;
+
+  String get label => switch (this) {
+        SourceKind.endSem => 'End Sem',
+        SourceKind.mst1 => 'MST-1',
+        SourceKind.mst2 => 'MST-2',
+        SourceKind.teacherImp => 'Teacher’s IMP',
+        SourceKind.questionBank => 'Question bank',
+        SourceKind.other => 'Other',
+      };
 }
 
 enum QuestionType { theory, numerical, mixed, mcq, fillBlank, match }
@@ -54,6 +63,21 @@ class Question {
 
   /// Cluster key: questions with the same key are "the same question".
   final String? groupKey;
+
+  Question withGroup(String? key) => Question(
+        id: id,
+        paperId: paperId,
+        source: source,
+        number: number,
+        marks: marks,
+        text: text,
+        year: year,
+        unit: unit,
+        topic: topic,
+        type: type,
+        split: split,
+        groupKey: key,
+      );
 
   /// "ES ’24", "MST-1 ’23", "QB".
   String get chip {

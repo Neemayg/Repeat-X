@@ -7,7 +7,11 @@ import '../models/question.dart';
 import '../models/subject.dart';
 import '../models/syllabus.dart';
 import '../theme.dart';
+import '../ai/gemini_client.dart';
+import '../services/grouping_service.dart';
 import 'add_material_screen.dart';
+import 'questions_screen.dart';
+import 'unit_screen.dart';
 
 /// Subject overview: per-unit evidence once papers are reviewed, the exam
 /// formats, and the way in to adding material.
@@ -24,6 +28,8 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
   List<Paper> _papers = const [];
   List<Question> _questions = const [];
   bool _loaded = false;
+  bool _grouping = false;
+  String? _groupingNote;
 
   @override
   void didChangeDependencies() {
@@ -35,7 +41,12 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
     final db = ServicesScope.of(context).db;
     final syllabus = await db.syllabus(widget.subject.id);
     final papers = await db.papers(widget.subject.id);
-    final questions = await db.questions(widget.subject.id);
+    var questions = await db.questions(widget.subject.id);
+    // Newly confirmed questions get the free offline grouping straight away.
+    if (questions.any((q) => q.groupKey == null)) {
+      await GroupingService(db).run(widget.subject.id);
+      questions = await db.questions(widget.subject.id);
+    }
     if (!mounted) return;
     setState(() {
       _syllabus = syllabus;
@@ -43,6 +54,42 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
       _questions = questions;
       _loaded = true;
     });
+  }
+
+  Future<void> _findRepeatsWithGemini() async {
+    final services = ServicesScope.of(context);
+    final key = await services.keys.readKey();
+    if (key == null || key.isEmpty) {
+      setState(() => _groupingNote = 'Add your Gemini key (key icon on Subjects) to use Gemini.');
+      return;
+    }
+    final model = await services.keys.readModel();
+    setState(() {
+      _grouping = true;
+      _groupingNote = null;
+    });
+    final result = await GroupingService(services.db).run(
+      widget.subject.id,
+      gemini: GeminiClient(apiKey: key, model: model ?? GeminiClient.defaultModel),
+    );
+    if (!mounted) return;
+    setState(() {
+      _grouping = false;
+      _groupingNote = result.note ??
+          '${result.repeatedQuestions} questions repeat across sources'
+              '${result.usedModel ? ' (grouped by Gemini)' : ''}.';
+    });
+    await _load();
+  }
+
+  void _openUnit(int unit) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => UnitScreen(
+        unit: unit,
+        questions: _questions,
+        syllabusUnit: _syllabus?.units.where((u) => u.number == unit).firstOrNull,
+      ),
+    ));
   }
 
   Future<void> _addMaterial() async {
@@ -55,7 +102,7 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           bottom: const TabBar(
@@ -69,7 +116,7 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
             ),
             indicatorSize: TabBarIndicatorSize.tab,
             dividerColor: RX.line,
-            tabs: [Tab(text: 'Overview'), Tab(text: 'Generate'), Tab(text: 'Files')],
+            tabs: [Tab(text: 'Overview'), Tab(text: 'Questions'), Tab(text: 'Generate'), Tab(text: 'Files')],
           ),
         ),
         body: !_loaded
@@ -81,7 +128,14 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
                   questions: _questions,
                   paperCount: _papers.length,
                   onAdd: _addMaterial,
+                  onUnit: _openUnit,
+                  grouping: _grouping,
+                  groupingNote: _groupingNote,
+                  onFindRepeats: _findRepeatsWithGemini,
                 ),
+                _questions.isEmpty
+                    ? const Center(child: Text('No questions yet.', style: TextStyle(color: RX.fg3)))
+                    : QuestionsScreenBody(questions: _questions),
                 const _Formats(),
                 _Files(papers: _papers, hasSyllabus: _syllabus != null, onAdd: _addMaterial),
               ]),
@@ -97,7 +151,15 @@ class _Overview extends StatelessWidget {
     required this.questions,
     required this.paperCount,
     required this.onAdd,
+    required this.onUnit,
+    required this.grouping,
+    required this.groupingNote,
+    required this.onFindRepeats,
   });
+  final ValueChanged<int> onUnit;
+  final bool grouping;
+  final String? groupingNote;
+  final VoidCallback onFindRepeats;
   final Subject subject;
   final Syllabus? syllabus;
   final List<Question> questions;
@@ -130,6 +192,7 @@ class _Overview extends StatelessWidget {
             number: n,
             title: units.where((u) => u.number == n).firstOrNull?.title ?? 'Unit $n',
             questions: questions.where((q) => q.unit == n).toList(),
+            onTap: () => onUnit(n),
           ),
         if (questions.any((q) => q.unit == null))
           Padding(
@@ -137,13 +200,27 @@ class _Overview extends StatelessWidget {
             child: Text('${questions.where((q) => q.unit == null).length} questions have no unit yet',
                 style: const TextStyle(fontSize: 12.5, color: RX.warn)),
           ),
+        const SizedBox(height: 14),
+        OutlinedButton.icon(
+          onPressed: grouping ? null : onFindRepeats,
+          icon: grouping
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.auto_awesome_outlined, size: 18),
+          label: Text(grouping ? 'Finding repeats…' : 'Find repeats with Gemini'),
+        ),
+        if (groupingNote != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(groupingNote!, style: const TextStyle(fontSize: 12.5, color: RX.fg2)),
+          ),
       ],
     ]);
   }
 }
 
 class _UnitRow extends StatelessWidget {
-  const _UnitRow({required this.number, required this.title, required this.questions});
+  const _UnitRow({required this.number, required this.title, required this.questions, required this.onTap});
+  final VoidCallback onTap;
   final int number;
   final String title;
   final List<Question> questions;
@@ -157,14 +234,16 @@ class _UnitRow extends StatelessWidget {
     final mid = count((m) => m > 2 && m < 10);
     final long = count((m) => m >= 10);
     final total = (short + mid + long).clamp(1, 1 << 30);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+      color: RX.surface,
+      shape: RoundedRectangleBorder(side: const BorderSide(color: RX.line), borderRadius: BorderRadius.circular(13)),
+      child: InkWell(
+      borderRadius: BorderRadius.circular(13),
+      onTap: onTap,
+      child: Padding(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: RX.surface,
-        border: Border.all(color: RX.line),
-        borderRadius: BorderRadius.circular(13),
-      ),
       child: Row(children: [
         Container(width: 4, height: 46, decoration: BoxDecoration(color: RX.heat(hottest), borderRadius: BorderRadius.circular(2))),
         const SizedBox(width: 13),
@@ -195,8 +274,9 @@ class _UnitRow extends StatelessWidget {
                 style: const TextStyle(fontSize: 11.5, color: RX.fg3)),
           ]),
         ),
+        const Icon(Icons.chevron_right, color: RX.fg3),
       ]),
-    );
+    ))));
   }
 }
 
