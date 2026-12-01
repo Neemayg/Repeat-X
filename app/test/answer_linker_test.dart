@@ -83,7 +83,8 @@ void main() {
 
   test('Word notes split at question headings', () {
     const doc = 'Unit 1\nQ1.1. Explain the evolution of computer systems from first generation to modern ones. '
-        'Vacuum tubes, transistors, integrated circuits and microprocessors each defined a generation of machines.\n'
+        'Vacuum tubes, transistors, integrated circuits and microprocessors each defined a generation of machines, '
+        'and each generation became smaller, faster, cheaper and more reliable than the one before it.\n'
         'Q1.2. Explain the functional units of a computer. Input, memory, arithmetic and logic, output and control '
         'units work together; the control unit coordinates the others through timing signals.';
     final chunks = chunksFromPlainText(subjectId: 's', fileName: 'Unit 1_IMP.docx', text: doc, unit: 1);
