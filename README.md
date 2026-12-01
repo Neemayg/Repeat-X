@@ -38,7 +38,7 @@ Formats are data; older papers keep the format printed on them.
 
 - [x] Product spec, UI design, real-data audit, ground-truth set
 - [x] Flutter foundation: theme, Gemini key onboarding (BYOK), subjects, local DB, exam formats, evidence-based paper generator with tests
-- [ ] Phase 2: import files, Gemini extraction, review screen
-- [ ] Phase 3: unit/topic analysis screens
+- [x] Phase 2: import files, Gemini extraction, review screen
+- [x] Phase 3: repeat finding (offline: precision 0.69 / recall 0.60 on CAO; Gemini per unit), topic ranking, unit / question bank / detail screens
 - [ ] Phase 4: link questions to notes
 - [ ] Phase 5: mock paper screen + PDF export
