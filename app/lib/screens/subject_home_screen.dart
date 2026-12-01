@@ -10,6 +10,7 @@ import '../theme.dart';
 import '../ai/gemini_client.dart';
 import '../services/grouping_service.dart';
 import 'add_material_screen.dart';
+import 'mock_paper_screen.dart';
 import 'questions_screen.dart';
 import 'unit_screen.dart';
 
@@ -82,6 +83,17 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
     await _load();
   }
 
+  void _openMock(ExamFormat format) {
+    Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => MockPaperScreen(
+        subject: widget.subject,
+        questions: _questions,
+        format: format,
+        syllabus: _syllabus,
+      ),
+    ));
+  }
+
   void _openUnit(int unit) {
     Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => UnitScreen(
@@ -137,7 +149,7 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
                 _questions.isEmpty
                     ? const Center(child: Text('No questions yet.', style: TextStyle(color: RX.fg3)))
                     : QuestionsScreenBody(questions: _questions, subjectId: widget.subject.id),
-                const _Formats(),
+                _Formats(onOpen: _openMock, hasQuestions: _questions.isNotEmpty),
                 _Files(papers: _papers, hasSyllabus: _syllabus != null, onAdd: _addMaterial),
               ]),
       ),
@@ -335,23 +347,35 @@ class _FileLine extends StatelessWidget {
 }
 
 class _Formats extends StatelessWidget {
-  const _Formats();
+  const _Formats({required this.onOpen, required this.hasQuestions});
+  final ValueChanged<ExamFormat> onOpen;
+  final bool hasQuestions;
   @override
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.all(22),
       children: [
+        Text('Mock paper', style: RX.serif(24)),
+        const SizedBox(height: 4),
+        const Text('Built from the questions your papers repeat most, in the real format.',
+            style: TextStyle(fontSize: 12.5, color: RX.fg3)),
+        const SizedBox(height: 16),
         for (final f in ExamFormat.presets)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Material(
+            color: RX.surface,
+            shape: RoundedRectangleBorder(side: const BorderSide(color: RX.line), borderRadius: BorderRadius.circular(13)),
+            child: InkWell(
+            borderRadius: BorderRadius.circular(13),
+            onTap: hasQuestions ? () => onOpen(f) : null,
+            child: Padding(
             padding: const EdgeInsets.all(15),
-            decoration: BoxDecoration(
-              color: RX.surface,
-              border: Border.all(color: RX.line),
-              borderRadius: BorderRadius.circular(13),
-            ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(f.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              Row(children: [
+                Expanded(child: Text(f.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
+                if (hasQuestions) const Icon(Icons.chevron_right, color: RX.fg3),
+              ]),
               const SizedBox(height: 4),
               Text(
                 'Units ${f.units.first}–${f.units.last} · ${f.totalMarks} marks · '
@@ -366,12 +390,16 @@ class _Formats extends StatelessWidget {
                     ' = ${s.attemptableMarks}',
                     style: const TextStyle(fontSize: 12.5, color: Color(0xFFC6CCDA))),
             ]),
+            ),
+            ),
+            ),
           ),
-        const Padding(
-          padding: EdgeInsets.only(top: 6),
-          child: Text('Mock paper generation arrives in Phase 5.',
-              style: TextStyle(fontSize: 12.5, color: RX.fg3)),
-        ),
+        if (!hasQuestions)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('Add past papers first — mock papers are built from them.',
+                style: TextStyle(fontSize: 12.5, color: RX.fg3)),
+          ),
       ],
     );
   }

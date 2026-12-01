@@ -9,6 +9,7 @@ class PaperAlternative {
     required this.marks,
     required this.unit,
     this.cluster,
+    this.second,
   });
 
   /// "a" / "b" for internal choice, null otherwise.
@@ -20,7 +21,18 @@ class PaperAlternative {
   /// AI-drafted question (or more papers).
   final QuestionCluster? cluster;
 
+  /// A long slot built from two shorter questions, printed as (i) and (ii)
+  /// with the marks split — how End Sem 16-markers are often set (8 + 8).
+  final QuestionCluster? second;
+
   bool get needsDraft => cluster == null;
+  bool get isSplit => second != null;
+
+  /// Marks of each part: [16] or [8, 8].
+  List<int> get partMarks => isSplit ? [marks - marks ~/ 2, marks ~/ 2] : [marks];
+
+  /// Stable id for this question in the paper, e.g. "12b".
+  String id(int slotNumber) => '$slotNumber${letter ?? ''}';
 }
 
 class PaperSlot {
@@ -96,7 +108,57 @@ class PaperGenerator {
         final alternatives = <PaperAlternative>[];
         for (var k = 0; k < rule.alternativesPerSlot; k++) {
           final letter = rule.alternativesPerSlot > 1 ? (k == 0 ? 'a' : 'b') : null;
-          final picked = _pick(
+          final args = (
+            clusters: clusters,
+            allowed: allowed,
+            targetUnit: targetUnit,
+            strict: rule.unitPlan == UnitPlan.onePerUnit,
+          );
+          QuestionCluster? second;
+          var picked = rule.marks >= 10
+              ? _pick(
+                  clusters: args.clusters,
+                  marks: rule.marks,
+                  allowedUnits: args.allowed,
+                  targetUnit: args.targetUnit,
+                  strictUnit: args.strict,
+                  used: used,
+                  random: random,
+                  fits: (c) => _isLong(c, rule.marks),
+                )
+              : null;
+          if (picked == null && rule.marks >= 10) {
+            // No real long question here: pair two mid-length ones, 8 + 8.
+            final half = rule.marks ~/ 2;
+            final first = _pick(
+              clusters: clusters,
+              marks: half,
+              allowedUnits: allowed,
+              targetUnit: targetUnit,
+              strictUnit: args.strict,
+              used: used,
+              random: random,
+              fits: (c) => _isMid(c, half),
+            );
+            if (first != null) {
+              final other = _pick(
+                clusters: clusters,
+                marks: half,
+                allowedUnits: allowed,
+                targetUnit: first.unit,
+                strictUnit: true,
+                used: {...used, first.key},
+                random: random,
+                fits: (c) => _isMid(c, half),
+              );
+              if (other != null) {
+                picked = first;
+                second = other;
+                used.add(other.key);
+              }
+            }
+          }
+          picked ??= _pick(
             clusters: clusters,
             marks: rule.marks,
             allowedUnits: allowed,
@@ -114,8 +176,10 @@ class PaperGenerator {
           alternatives.add(PaperAlternative(
             letter: letter,
             marks: rule.marks,
-            unit: picked?.unit ?? targetUnit,
+            // A pooled gap still gets a unit, so a draft knows what to cover.
+            unit: picked?.unit ?? targetUnit ?? format.units[i % format.units.length],
             cluster: picked,
+            second: second,
           ));
         }
         slots.add(PaperSlot(number: slotNumber++, alternatives: alternatives));
@@ -133,11 +197,12 @@ class PaperGenerator {
     required bool strictUnit,
     required Set<String> used,
     required math.Random random,
+    bool Function(QuestionCluster)? fits,
   }) {
     final available = clusters
         .where((c) => !used.contains(c.key))
         .where((c) => c.unit != null && allowedUnits.contains(c.unit))
-        .where((c) => _plausible(c, marks))
+        .where(fits ?? (c) => _plausible(c, marks))
         .toList();
 
     List<QuestionCluster> tier = available;
@@ -158,6 +223,16 @@ class PaperGenerator {
       if (r <= 0) return pool[i];
     }
     return pool.last;
+  }
+
+  /// Asked as a long answer before (at least 60% of the slot, e.g. 10 of 16).
+  bool _isLong(QuestionCluster c, int marks) =>
+      c.marksHistogram.containsKey(marks) || c.marksHistogram.keys.any((m) => m >= marks * 0.6);
+
+  /// Fits one half of a split long question (e.g. 4–10 marks for an 8).
+  bool _isMid(QuestionCluster c, int half) {
+    final t = c.typicalMarks;
+    return t >= half / 2 && t <= half * 1.25;
   }
 
   bool _plausible(QuestionCluster c, int marks) {

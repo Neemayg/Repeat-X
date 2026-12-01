@@ -77,7 +77,9 @@ void main() {
     test('no question appears twice in one paper', () {
       for (var seed = 0; seed < 20; seed++) {
         final paper = generator.generate(clusters: clusters, format: ExamFormat.endSem, seed: seed);
-        final keys = paper.alternatives.where((a) => !a.needsDraft).map((a) => a.cluster!.key).toList();
+        final keys = [
+          for (final a in paper.alternatives.where((a) => !a.needsDraft)) ...[a.cluster!.key, if (a.isSplit) a.second!.key]
+        ];
         expect(keys.toSet().length, keys.length);
       }
     });
@@ -87,8 +89,16 @@ void main() {
         final paper = generator.generate(clusters: clusters, format: ExamFormat.endSem, seed: seed);
         for (final alt in paper.sections[1].slots.expand((s) => s.alternatives)) {
           final c = alt.cluster!;
-          expect(c.marksHistogram.containsKey(16) || c.typicalMarks * 3 >= 16, isTrue,
-              reason: 'seed $seed: ${c.canonicalText}');
+          if (alt.isSplit) {
+            // Two halves of 8: each must be a real mid-length question, same unit.
+            expect(alt.partMarks, [8, 8]);
+            expect(c.typicalMarks, greaterThanOrEqualTo(4), reason: 'seed $seed: ${c.canonicalText}');
+            expect(alt.second!.typicalMarks, greaterThanOrEqualTo(4));
+            expect(alt.second!.unit, c.unit);
+          } else {
+            expect(c.marksHistogram.containsKey(16) || c.typicalMarks * 3 >= 16, isTrue,
+                reason: 'seed $seed: ${c.canonicalText}');
+          }
         }
       }
     });
@@ -117,6 +127,36 @@ void main() {
           fingerprint(generator.generate(clusters: clusters, format: ExamFormat.endSem, seed: s)),
       };
       expect(variants.length, greaterThan(1));
+    });
+  });
+
+  group('Splitting long questions', () {
+    Question q(String id, int unit, int marks, {String? paper}) => Question(
+        id: id, paperId: paper ?? 'p$id', source: SourceKind.endSem, number: '1', marks: marks, text: 'Question $id', unit: unit);
+    final generator = PaperGenerator(currentYear: 2026);
+    const oneSlot = ExamFormat(id: 'x', name: 'X', units: [1], durationMinutes: 60, sections: [
+      SectionRule(name: 'B', instruction: '', printed: 1, marks: 16, unitPlan: UnitPlan.onePerUnit),
+    ]);
+
+    test('a real 16-marker is used whole', () {
+      final paper = generator.generate(clusters: clusterByKey([q('a', 1, 16), q('b', 1, 8), q('c', 1, 8)]), format: oneSlot);
+      final alt = paper.alternatives.single;
+      expect(alt.isSplit, isFalse);
+      expect(alt.cluster!.key, 'solo:a');
+    });
+
+    test('with only 8-markers, two of them make an 8 + 8 question', () {
+      final paper = generator.generate(clusters: clusterByKey([q('b', 1, 8), q('c', 1, 7)]), format: oneSlot);
+      final alt = paper.alternatives.single;
+      expect(alt.isSplit, isTrue);
+      expect(alt.partMarks, [8, 8]);
+      expect({alt.cluster!.key, alt.second!.key}, {'solo:b', 'solo:c'});
+    });
+
+    test('2-markers are never padded into a 16', () {
+      final paper = generator.generate(clusters: clusterByKey([q('d', 1, 2), q('e', 1, 2)]), format: oneSlot);
+      expect(paper.alternatives.single.needsDraft, isTrue);
+      expect(paper.warnings, hasLength(1));
     });
   });
 }

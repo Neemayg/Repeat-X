@@ -151,6 +151,83 @@ const Map<String, Object?> notesTranscriptionSchema = {
   'required': ['pages'],
 };
 
+/// One gap in a mock paper that past questions could not fill.
+class DraftRequest {
+  const DraftRequest({required this.id, required this.unit, required this.marks, this.unitTitle, this.topics = const []});
+  final String id;
+  final int? unit;
+  final int marks;
+  final String? unitTitle;
+
+  /// Syllabus topics for the unit, least-asked first.
+  final List<String> topics;
+}
+
+/// Mock-paper gaps -> new questions in the same style as the real papers.
+/// Every result is shown to the student as an AI draft, never as a past question.
+String draftQuestionsPrompt({
+  required String subject,
+  required List<DraftRequest> gaps,
+  required Map<int, List<String>> examplesByUnit,
+  required List<String> alreadyInPaper,
+}) {
+  final b = StringBuffer()
+    ..writeln('You are setting questions for a university exam in "$subject".')
+    ..writeln('Write one new question for each gap below, in the same style, wording and difficulty as the')
+    ..writeln('example questions from past papers of the same unit.')
+    ..writeln('Rules:')
+    ..writeln('- 2 marks: a short definition, difference or "what is" question answerable in 3–4 lines.')
+    ..writeln('- 5 marks: explain / describe / with a diagram, or a short numerical.')
+    ..writeln('- 8 marks or more: a long question; it may have parts like (i) and (ii) with marks shown.')
+    ..writeln('- Prefer the listed syllabus topics, especially ones the examples do not cover yet.')
+    ..writeln('- Do not repeat or lightly reword any question already in the paper.')
+    ..writeln('- Plain text only; no answers, no hints.')
+    ..writeln()
+    ..writeln('GAPS:');
+  for (final g in gaps) {
+    b.writeln('- id ${g.id}: ${g.marks} marks, Unit ${g.unit ?? '?'}'
+        '${g.unitTitle == null ? '' : ' (${g.unitTitle})'}'
+        '${g.topics.isEmpty ? '' : '; topics: ${g.topics.take(12).join('; ')}'}');
+  }
+  for (final e in examplesByUnit.entries) {
+    if (e.value.isEmpty) continue;
+    b
+      ..writeln()
+      ..writeln('EXAMPLES, Unit ${e.key}:');
+    for (final x in e.value.take(8)) {
+      b.writeln('- $x');
+    }
+  }
+  if (alreadyInPaper.isNotEmpty) {
+    b
+      ..writeln()
+      ..writeln('ALREADY IN THE PAPER (do not repeat):');
+    for (final x in alreadyInPaper) {
+      b.writeln('- $x');
+    }
+  }
+  return b.toString();
+}
+
+const Map<String, Object?> draftQuestionsSchema = {
+  'type': 'OBJECT',
+  'properties': {
+    'drafts': {
+      'type': 'ARRAY',
+      'items': {
+        'type': 'OBJECT',
+        'properties': {
+          'id': {'type': 'STRING'},
+          'text': {'type': 'STRING'},
+          'topic': {'type': 'STRING', 'nullable': true},
+        },
+        'required': ['id', 'text'],
+      },
+    },
+  },
+  'required': ['drafts'],
+};
+
 /// Syllabus image/PDF -> unit/topic tree.
 const syllabusPrompt = '''
 This is a course syllabus. List every unit in order with its title and the topics
