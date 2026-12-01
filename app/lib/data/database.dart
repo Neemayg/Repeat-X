@@ -3,11 +3,12 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../models/paper.dart';
 import '../models/question.dart';
 import '../models/subject.dart';
+import '../models/syllabus.dart';
 
-/// Everything lives on the phone. Tables are kept deliberately simple; nested
-/// data (formats, sub-parts) is stored as JSON.
+/// Everything lives on the phone. Nested data (papers, syllabus) is JSON.
 class AppDatabase {
   AppDatabase._(this._db);
   final Database _db;
@@ -16,27 +17,50 @@ class AppDatabase {
     final dir = await getDatabasesPath();
     final db = await openDatabase(
       p.join(dir, 'repeatx.db'),
-      version: 1,
+      version: 2,
+      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, _) async {
-        await db.execute('''
-          CREATE TABLE subjects(
-            id TEXT PRIMARY KEY, name TEXT NOT NULL, codes TEXT,
-            semester INTEGER, created_at INTEGER NOT NULL)''');
-        await db.execute('''
-          CREATE TABLE source_files(
-            id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, kind TEXT NOT NULL,
-            path TEXT NOT NULL, original_name TEXT, unit_hint INTEGER,
-            paper_id TEXT, status TEXT NOT NULL, meta TEXT,
-            FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
-        await db.execute('''
-          CREATE TABLE questions(
-            id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, json TEXT NOT NULL,
-            reviewed INTEGER NOT NULL DEFAULT 0,
-            FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
+        await _createV1(db);
+        await _createV2(db);
+      },
+      onUpgrade: (db, from, to) async {
+        if (from < 2) await _createV2(db);
       },
     );
     return AppDatabase._(db);
   }
+
+  static Future<void> _createV1(Database db) async {
+    await db.execute('''
+      CREATE TABLE subjects(
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, codes TEXT,
+        semester INTEGER, created_at INTEGER NOT NULL)''');
+    await db.execute('''
+      CREATE TABLE source_files(
+        id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, kind TEXT NOT NULL,
+        path TEXT NOT NULL, original_name TEXT, unit_hint INTEGER,
+        paper_id TEXT, status TEXT NOT NULL, meta TEXT,
+        FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
+    await db.execute('''
+      CREATE TABLE questions(
+        id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, json TEXT NOT NULL,
+        reviewed INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
+  }
+
+  static Future<void> _createV2(Database db) async {
+    await db.execute('''
+      CREATE TABLE papers(
+        id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, json TEXT NOT NULL,
+        reviewed INTEGER NOT NULL DEFAULT 0, duplicate_of TEXT,
+        FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
+    await db.execute('''
+      CREATE TABLE syllabi(
+        subject_id TEXT PRIMARY KEY, json TEXT NOT NULL,
+        FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
+  }
+
+  // Subjects
 
   Future<List<Subject>> subjects() async {
     final rows = await _db.query('subjects', orderBy: 'created_at ASC');
@@ -47,6 +71,47 @@ class AppDatabase {
       _db.insert('subjects', s.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
 
   Future<void> deleteSubject(String id) => _db.delete('subjects', where: 'id = ?', whereArgs: [id]);
+
+  // Syllabus
+
+  Future<Syllabus?> syllabus(String subjectId) async {
+    final rows = await _db.query('syllabi', where: 'subject_id = ?', whereArgs: [subjectId]);
+    if (rows.isEmpty) return null;
+    return Syllabus.fromJson(jsonDecode(rows.first['json'] as String) as Map<String, Object?>);
+  }
+
+  Future<void> saveSyllabus(String subjectId, Syllabus s) => _db.insert(
+        'syllabi',
+        {'subject_id': subjectId, 'json': jsonEncode(s.toJson())},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  // Papers
+
+  Future<List<Paper>> papers(String subjectId, {bool includeDuplicates = false}) async {
+    final rows = await _db.query(
+      'papers',
+      where: includeDuplicates ? 'subject_id = ?' : 'subject_id = ? AND duplicate_of IS NULL',
+      whereArgs: [subjectId],
+    );
+    return rows
+        .map((r) => Paper.fromJson(jsonDecode(r['json'] as String) as Map<String, Object?>))
+        .toList();
+  }
+
+  Future<void> savePaper(Paper paper, {bool reviewed = false, String? duplicateOf}) => _db.insert(
+        'papers',
+        {
+          'id': paper.id,
+          'subject_id': paper.subjectId,
+          'json': jsonEncode(paper.toJson()),
+          'reviewed': reviewed ? 1 : 0,
+          'duplicate_of': duplicateOf,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  // Questions (reviewed, ready for analysis)
 
   Future<List<Question>> questions(String subjectId) async {
     final rows = await _db.query('questions', where: 'subject_id = ?', whereArgs: [subjectId]);
@@ -60,7 +125,7 @@ class AppDatabase {
     for (final q in qs) {
       batch.insert(
         'questions',
-        {'id': q.id, 'subject_id': subjectId, 'json': jsonEncode(q.toJson())},
+        {'id': q.id, 'subject_id': subjectId, 'json': jsonEncode(q.toJson()), 'reviewed': 1},
         conflictAlgorithm: ConflictAlgorithm.replace,
       );
     }

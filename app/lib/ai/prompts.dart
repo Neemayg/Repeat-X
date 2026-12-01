@@ -5,7 +5,15 @@
 /// (8+2*4), MCQ / fill-in / match questions, and filenames whose year is wrong.
 library;
 
-const paperExtractionPrompt = '''
+String paperExtractionPrompt({String? syllabus}) =>
+    _paperRules + (syllabus == null ? _noSyllabus : _withSyllabus + syllabus);
+
+const _noSyllabus = '- Leave unit and topic empty.\n';
+const _withSyllabus = '- For each question, give the syllabus unit number and the closest syllabus '
+    'topic, copied exactly from this syllabus. If it fits no unit, leave unit empty.\n'
+    'Syllabus:\n';
+
+const _paperRules = '''
 You are reading photos of ONE university exam question paper (possibly several pages).
 Transcribe it faithfully. Do not invent, merge, reword, or answer anything.
 
@@ -63,6 +71,8 @@ const Map<String, Object?> paperExtractionSchema = {
           },
           'text': {'type': 'STRING'},
           'confidence': {'type': 'NUMBER'},
+          'unit': {'type': 'INTEGER', 'nullable': true},
+          'topic': {'type': 'STRING', 'nullable': true},
         },
         'required': ['section', 'number', 'marks', 'type', 'text', 'confidence'],
       },
@@ -70,6 +80,44 @@ const Map<String, Object?> paperExtractionSchema = {
     'warnings': {'type': 'ARRAY', 'items': {'type': 'STRING'}},
   },
   'required': ['examType', 'sections', 'questions'],
+};
+
+/// Teacher IMP lists, question banks, assignments: a list of questions with no
+/// exam format. Marks are often missing; units sometimes appear as headings.
+String questionListPrompt({String? syllabus, int? unitHint}) =>
+    '''
+This document is a list of practice or important questions given by a teacher
+(an "IMP" list, a question bank or an assignment). List every question it contains.
+Do not invent, merge, reword or answer anything. Keep MCQ options inside the text.
+- marks: only if printed next to the question, else leave empty.
+- If the document has unit headings ("UNIT-I", "Unit 2"), use them for unit.
+${unitHint == null ? '' : '- If no heading says otherwise, the questions belong to Unit $unitHint.\n'}''' +
+    (syllabus == null
+        ? '- Leave topic empty.\n'
+        : '- Give the closest topic copied exactly from this syllabus, and its unit.\nSyllabus:\n$syllabus\n');
+
+const Map<String, Object?> questionListSchema = {
+  'type': 'OBJECT',
+  'properties': {
+    'questions': {
+      'type': 'ARRAY',
+      'items': {
+        'type': 'OBJECT',
+        'properties': {
+          'text': {'type': 'STRING'},
+          'marks': {'type': 'INTEGER', 'nullable': true},
+          'type': {
+            'type': 'STRING',
+            'enum': ['theory', 'numerical', 'mixed', 'mcq', 'fillBlank', 'match'],
+          },
+          'unit': {'type': 'INTEGER', 'nullable': true},
+          'topic': {'type': 'STRING', 'nullable': true},
+        },
+        'required': ['text', 'type'],
+      },
+    },
+  },
+  'required': ['questions'],
 };
 
 /// Syllabus image/PDF -> unit/topic tree.
