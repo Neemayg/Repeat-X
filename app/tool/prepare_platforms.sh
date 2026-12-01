@@ -23,6 +23,14 @@ fi
 # App name under the icon.
 PLIST=ios/Runner/Info.plist
 [ -f "$PLIST" ] && perl -0pi -e 's#(<key>CFBundleDisplayName</key>\s*<string>)[^<]*(</string>)#${1}RepeatX${2}#' "$PLIST"
+# Camera and photo access (snapping or picking question papers).
+add_plist_key() {
+  [ -f "$PLIST" ] || return 0
+  grep -q "<key>$1</key>" "$PLIST" && return 0
+  perl -0pi -e "s#<dict>#<dict>\n\t<key>$1</key>\n\t<string>$2</string>#" "$PLIST"
+}
+add_plist_key NSCameraUsageDescription "RepeatX uses the camera to photograph question papers and notes."
+add_plist_key NSPhotoLibraryUsageDescription "RepeatX reads photos of question papers and notes you choose."
 
 # Android: the release lint crashes inside file_selector_android (a lint bug,
 # NoSuchMethodError in JavaDocParser). Skip only that lint pass.

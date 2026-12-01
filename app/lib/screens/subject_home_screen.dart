@@ -1,21 +1,25 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../ai/gemini_client.dart';
 import '../main.dart';
 import '../models/exam_format.dart';
 import '../models/paper.dart';
 import '../models/question.dart';
 import '../models/subject.dart';
 import '../models/syllabus.dart';
-import '../theme.dart';
-import '../ai/gemini_client.dart';
 import '../services/grouping_service.dart';
+import '../theme.dart';
+import '../ui/components.dart';
+import '../widgets/evidence.dart';
 import 'add_material_screen.dart';
 import 'mock_paper_screen.dart';
+import 'question_detail_screen.dart';
 import 'questions_screen.dart';
 import 'unit_screen.dart';
 
-/// Subject overview: per-unit evidence once papers are reviewed, the exam
-/// formats, and the way in to adding material.
+enum _Tab { overview, questions, mock, files }
+
 class SubjectHomeScreen extends StatefulWidget {
   const SubjectHomeScreen({super.key, required this.subject});
   final Subject subject;
@@ -25,10 +29,12 @@ class SubjectHomeScreen extends StatefulWidget {
 }
 
 class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
+  _Tab _tab = _Tab.overview;
   Syllabus? _syllabus;
   List<Paper> _papers = const [];
   List<Question> _questions = const [];
   bool _loaded = false;
+  bool _hasKey = false;
   bool _grouping = false;
   String? _groupingNote;
 
@@ -39,20 +45,23 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
   }
 
   Future<void> _load() async {
-    final db = ServicesScope.of(context).db;
+    final services = ServicesScope.of(context);
+    final db = services.db;
     final syllabus = await db.syllabus(widget.subject.id);
     final papers = await db.papers(widget.subject.id);
     var questions = await db.questions(widget.subject.id);
-    // Newly confirmed questions get the free offline grouping straight away.
+    // New questions get the free offline grouping straight away.
     if (questions.any((q) => q.groupKey == null)) {
       await GroupingService(db).run(widget.subject.id);
       questions = await db.questions(widget.subject.id);
     }
+    final hasKey = await services.keys.hasKey();
     if (!mounted) return;
     setState(() {
       _syllabus = syllabus;
       _papers = papers;
       _questions = questions;
+      _hasKey = hasKey;
       _loaded = true;
     });
   }
@@ -60,10 +69,7 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
   Future<void> _findRepeatsWithGemini() async {
     final services = ServicesScope.of(context);
     final key = await services.keys.readKey();
-    if (key == null || key.isEmpty) {
-      setState(() => _groupingNote = 'Add your Gemini key (key icon on Subjects) to use Gemini.');
-      return;
-    }
+    if (key == null || key.isEmpty) return;
     final model = await services.keys.readModel();
     setState(() {
       _grouping = true;
@@ -74,362 +80,442 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
       gemini: GeminiClient(apiKey: key, model: model ?? GeminiClient.defaultModel),
     );
     if (!mounted) return;
+    Haptics.success();
     setState(() {
       _grouping = false;
       _groupingNote = result.note ??
-          '${result.repeatedQuestions} questions repeat across sources'
-              '${result.usedModel ? ' (grouped by Gemini)' : ''}.';
+          '${result.repeatedQuestions} questions repeat across sources${result.usedModel ? ' (checked by Gemini)' : ''}.';
     });
     await _load();
   }
 
-  void _openMock(ExamFormat format) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => MockPaperScreen(
-        subject: widget.subject,
-        questions: _questions,
-        format: format,
-        syllabus: _syllabus,
-      ),
-    ));
-  }
-
-  void _openUnit(int unit) {
-    Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => UnitScreen(
-        unit: unit,
-        questions: _questions,
-        subjectId: widget.subject.id,
-        syllabusUnit: _syllabus?.units.where((u) => u.number == unit).firstOrNull,
-      ),
-    ));
-  }
-
   Future<void> _addMaterial() async {
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => AddMaterialScreen(subject: widget.subject),
-    ));
+    await pushPage(context, AddMaterialScreen(subject: widget.subject), fullscreen: true);
     await _load();
   }
 
+  void _openUnit(int unit) => pushPage(
+        context,
+        UnitScreen(
+          unit: unit,
+          questions: _questions,
+          subjectId: widget.subject.id,
+          syllabusUnit: _syllabus?.units.where((u) => u.number == unit).firstOrNull,
+        ),
+      );
+
+  void _openMock(ExamFormat f) => pushPage(
+        context,
+        MockPaperScreen(subject: widget.subject, questions: _questions, format: f, syllabus: _syllabus),
+      );
+
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 4,
-      child: Scaffold(
-        appBar: AppBar(
-          bottom: const TabBar(
-            isScrollable: true,
-            tabAlignment: TabAlignment.start,
-            labelColor: RX.paperInk,
-            unselectedLabelColor: RX.fg2,
-            indicator: BoxDecoration(
-              color: RX.paper,
-              borderRadius: BorderRadius.all(Radius.circular(9)),
+    return LargeTitlePage(
+      title: widget.subject.name,
+      titleHero: 'subject-${widget.subject.id}',
+      previousTitle: 'Subjects',
+      trailing: BarButton(icon: CupertinoIcons.doc_on_doc, tooltip: 'Add material', onTap: _addMaterial),
+      slivers: [
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: _SegmentHeader(
+            child: Segmented<_Tab>(
+              value: _tab,
+              items: const {_Tab.overview: 'Overview', _Tab.questions: 'Questions', _Tab.mock: 'Mock', _Tab.files: 'Files'},
+              onChanged: (t) => setState(() => _tab = t),
             ),
-            indicatorSize: TabBarIndicatorSize.tab,
-            dividerColor: RX.line,
-            tabs: [Tab(text: 'Overview'), Tab(text: 'Questions'), Tab(text: 'Generate'), Tab(text: 'Files')],
+            color: context.rx.bg,
           ),
         ),
-        body: !_loaded
-            ? const Center(child: CircularProgressIndicator())
-            : TabBarView(children: [
-                _Overview(
-                  subject: widget.subject,
-                  syllabus: _syllabus,
-                  questions: _questions,
-                  paperCount: _papers.length,
-                  onAdd: _addMaterial,
-                  onUnit: _openUnit,
-                  grouping: _grouping,
-                  groupingNote: _groupingNote,
-                  onFindRepeats: _findRepeatsWithGemini,
+        SliverToBoxAdapter(
+          child: !_loaded
+              ? const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Column(children: [Skeleton(height: 86), SizedBox(height: 12), Skeleton(height: 220)]),
+                )
+              : AnimatedSwitcher(
+                  duration: Motion.medium,
+                  switchInCurve: Motion.curve,
+                  switchOutCurve: Curves.easeIn,
+                  transitionBuilder: (child, a) => FadeTransition(
+                    opacity: a,
+                    child: SlideTransition(
+                      position: Tween(begin: const Offset(0, 0.015), end: Offset.zero).animate(a),
+                      child: child,
+                    ),
+                  ),
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.topCenter,
+                    children: [...previous, if (current != null) current],
+                  ),
+                  child: KeyedSubtree(key: ValueKey(_tab), child: _body()),
                 ),
-                _questions.isEmpty
-                    ? const Center(child: Text('No questions yet.', style: TextStyle(color: RX.fg3)))
-                    : QuestionsScreenBody(questions: _questions, subjectId: widget.subject.id),
-                _Formats(onOpen: _openMock, hasQuestions: _questions.isNotEmpty),
-                _Files(papers: _papers, hasSyllabus: _syllabus != null, onAdd: _addMaterial),
-              ]),
-      ),
+        ),
+      ],
     );
   }
+
+  Widget _body() => switch (_tab) {
+        _Tab.overview => _Overview(
+            syllabus: _syllabus,
+            questions: _questions,
+            paperCount: _papers.length,
+            subjectId: widget.subject.id,
+            hasKey: _hasKey,
+            grouping: _grouping,
+            groupingNote: _groupingNote,
+            onAdd: _addMaterial,
+            onUnit: _openUnit,
+            onSeeAll: () => setState(() => _tab = _Tab.questions),
+            onFindRepeats: _findRepeatsWithGemini,
+          ),
+        _Tab.questions => _questions.isEmpty
+            ? EmptyState(
+                icon: CupertinoIcons.list_bullet,
+                title: 'No questions yet',
+                body: 'Add past papers or IMP lists and every question shows up here, most asked first.',
+                action: 'Add material',
+                onAction: _addMaterial,
+              )
+            : Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: QuestionList(questions: _questions, subjectId: widget.subject.id),
+              ),
+        _Tab.mock => _Mock(hasQuestions: _questions.isNotEmpty, onOpen: _openMock, onAdd: _addMaterial),
+        _Tab.files => _Files(papers: _papers, syllabus: _syllabus, onAdd: _addMaterial),
+      };
+}
+
+/// Pinned, translucent strip holding the segmented control.
+class _SegmentHeader extends SliverPersistentHeaderDelegate {
+  _SegmentHeader({required this.child, required this.color});
+  final Widget child;
+  final Color color;
+  @override
+  double get minExtent => 54;
+  @override
+  double get maxExtent => 54;
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) => Container(
+        color: color.withValues(alpha: 0.94),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: child,
+      );
+  @override
+  bool shouldRebuild(_SegmentHeader old) => old.child != child || old.color != color;
 }
 
 class _Overview extends StatelessWidget {
   const _Overview({
-    required this.subject,
     required this.syllabus,
     required this.questions,
     required this.paperCount,
-    required this.onAdd,
-    required this.onUnit,
+    required this.subjectId,
+    required this.hasKey,
     required this.grouping,
     required this.groupingNote,
+    required this.onAdd,
+    required this.onUnit,
+    required this.onSeeAll,
     required this.onFindRepeats,
   });
-  final ValueChanged<int> onUnit;
-  final bool grouping;
-  final String? groupingNote;
-  final VoidCallback onFindRepeats;
-  final Subject subject;
   final Syllabus? syllabus;
   final List<Question> questions;
   final int paperCount;
+  final String subjectId;
+  final bool hasKey;
+  final bool grouping;
+  final String? groupingNote;
   final VoidCallback onAdd;
+  final ValueChanged<int> onUnit;
+  final VoidCallback onSeeAll;
+  final VoidCallback onFindRepeats;
 
   @override
   Widget build(BuildContext context) {
-    final units = syllabus?.units ?? const <SyllabusUnit>[];
-    return ListView(padding: const EdgeInsets.all(22), children: [
-      Text(subject.name, style: RX.serif(27)),
-      const SizedBox(height: 6),
-      Text('$paperCount papers · ${questions.length} questions',
-          style: const TextStyle(fontSize: 12.5, color: RX.fg3)),
-      const SizedBox(height: 16),
-      if (questions.isEmpty)
-        _Placeholder(
-          title: 'No questions yet',
-          body: 'Add the syllabus first, then past papers and IMP lists. Each unit will show '
-              'how many questions it produced and the 2 / 5 / 16-mark mix.',
-          action: 'Add material',
-          onAction: onAdd,
-        )
-      else ...[
-        const Text('UNITS',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1.5, color: RX.fg3)),
-        const SizedBox(height: 10),
-        for (final n in units.isEmpty ? [1, 2, 3, 4, 5] : units.map((u) => u.number))
-          _UnitRow(
+    final rx = context.rx;
+    if (questions.isEmpty) {
+      return EmptyState(
+        icon: CupertinoIcons.doc_text_search,
+        title: syllabus == null ? 'Add your material' : 'Now add past papers',
+        body: syllabus == null
+            ? 'Start with the syllabus, then past MST and End Sem papers, IMP lists and notes. Photos are fine.'
+            : 'The syllabus is in. Add past papers and IMP lists to see what repeats.',
+        action: 'Add material',
+        onAction: onAdd,
+      );
+    }
+    final year = DateTime.now().year;
+    final clusters = clusterByKey(questions)..sort((a, b) => b.score(year).compareTo(a.score(year)));
+    final repeats = clusters.where((c) => c.paperCount > 1).length;
+    final top = clusters.take(5).toList();
+    final unitNumbers = syllabus?.units.map((u) => u.number).toList() ?? [1, 2, 3, 4, 5];
+    final noUnit = questions.where((q) => q.unit == null).length;
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+        child: Row(children: [
+          StatTile(value: paperCount, label: 'papers'),
+          const SizedBox(width: 10),
+          StatTile(value: clusters.length, label: 'questions'),
+          const SizedBox(width: 10),
+          StatTile(value: repeats, label: 'repeat', color: RX.heat(repeats > 0 ? 4 : 1)),
+        ]).enter(0),
+      ),
+      SectionLabel(
+        'Most repeated',
+        trailing: Pressable(
+          onTap: onSeeAll,
+          child: Text('See all', style: TextStyle(fontSize: 14.5, color: rx.tint, fontWeight: FontWeight.w600)),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: RXCard(
+          padding: EdgeInsets.zero,
+          child: Column(children: [
+            for (final (i, c) in top.indexed) ...[
+              if (i > 0) Padding(padding: const EdgeInsets.only(left: 32), child: Divider(color: rx.separator)),
+              ClusterRow(cluster: c, onTap: () => pushPage(context, QuestionDetailScreen(cluster: c, subjectId: subjectId))),
+            ],
+          ]),
+        ).enter(1),
+      ),
+      const SectionLabel('Units'),
+      for (final (i, n) in unitNumbers.indexed)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: _UnitCard(
             number: n,
-            title: units.where((u) => u.number == n).firstOrNull?.title ?? 'Unit $n',
+            title: syllabus?.units.where((u) => u.number == n).firstOrNull?.title ?? 'Unit $n',
             questions: questions.where((q) => q.unit == n).toList(),
             onTap: () => onUnit(n),
-          ),
-        if (questions.any((q) => q.unit == null))
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text('${questions.where((q) => q.unit == null).length} questions have no unit yet',
-                style: const TextStyle(fontSize: 12.5, color: RX.warn)),
-          ),
-        const SizedBox(height: 14),
-        OutlinedButton.icon(
-          onPressed: grouping ? null : onFindRepeats,
-          icon: grouping
-              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-              : const Icon(Icons.auto_awesome_outlined, size: 18),
-          label: Text(grouping ? 'Finding repeats…' : 'Find repeats with Gemini'),
+          ).enter(2 + i),
         ),
-        if (groupingNote != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(groupingNote!, style: const TextStyle(fontSize: 12.5, color: RX.fg2)),
+      if (noUnit > 0)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          child: NoteBanner(
+            icon: CupertinoIcons.exclamationmark_circle,
+            color: rx.warn,
+            text: '$noUnit question${noUnit == 1 ? ' has' : 's have'} no unit yet. Adding the syllabus helps sort them.',
           ),
-      ],
+        ),
+      if (hasKey)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SoftButton(
+              label: grouping ? 'Checking repeats…' : 'Check repeats with Gemini',
+              icon: CupertinoIcons.sparkles,
+              busy: grouping,
+              onTap: onFindRepeats,
+            ),
+            if (groupingNote != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(groupingNote!, style: TextStyle(fontSize: 13, color: rx.fg2)),
+              ),
+          ]),
+        ),
     ]);
   }
 }
 
-class _UnitRow extends StatelessWidget {
-  const _UnitRow({required this.number, required this.title, required this.questions, required this.onTap});
-  final VoidCallback onTap;
+class _UnitCard extends StatelessWidget {
+  const _UnitCard({required this.number, required this.title, required this.questions, required this.onTap});
   final int number;
   final String title;
   final List<Question> questions;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final rx = context.rx;
     final clusters = clusterByKey(questions);
     final hottest = clusters.isEmpty ? 0 : clusters.map((c) => c.paperCount).reduce((a, b) => a > b ? a : b);
-    int count(bool Function(int) f) => questions.where((q) => f(q.marks)).length;
-    final short = count((m) => m > 0 && m <= 2);
-    final mid = count((m) => m > 2 && m < 10);
-    final long = count((m) => m >= 10);
+    int count(bool Function(int) f) => clusters.where((c) => f(c.typicalMarks)).length;
+    final short = count((m) => m > 0 && m <= 2), mid = count((m) => m > 2 && m < 10), long = count((m) => m >= 10);
     final total = (short + mid + long).clamp(1, 1 << 30);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-      color: RX.surface,
-      shape: RoundedRectangleBorder(side: const BorderSide(color: RX.line), borderRadius: BorderRadius.circular(13)),
-      child: InkWell(
-      borderRadius: BorderRadius.circular(13),
+    return RXCard(
       onTap: onTap,
-      child: Padding(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
       child: Row(children: [
-        Container(width: 4, height: 46, decoration: BoxDecoration(color: RX.heat(hottest), borderRadius: BorderRadius.circular(2))),
+        HeatRail(hottest, height: 48),
         const SizedBox(width: 13),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
+              Text('$number', style: RX.serif(17, weight: 600, color: rx.fg3)),
+              const SizedBox(width: 8),
               Expanded(
-                child: Text('$number · $title',
-                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                child: Text(title,
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: rx.fg)),
               ),
-              Text('${questions.length}', style: const TextStyle(fontSize: 12, color: RX.fg2)),
+              Text('${clusters.length}', style: TextStyle(fontSize: 14, color: rx.fg2)),
             ]),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: SizedBox(
-                height: 6,
-                child: Row(children: [
-                  Expanded(flex: short * 100 ~/ total + 1, child: Container(color: RX.heat(1))),
-                  Expanded(flex: mid * 100 ~/ total + 1, child: Container(color: RX.heat(2))),
-                  Expanded(flex: long * 100 ~/ total + 1, child: Container(color: RX.accent)),
-                ]),
+            const SizedBox(height: 9),
+            if (clusters.isEmpty)
+              Text('No questions yet', style: TextStyle(fontSize: 12.5, color: rx.fg3))
+            else ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: SizedBox(
+                  height: 6,
+                  child: Row(children: [
+                    if (short > 0) Expanded(flex: short * 1000 ~/ total, child: Container(color: rx.fg3.withValues(alpha: 0.55))),
+                    if (mid > 0) Expanded(flex: mid * 1000 ~/ total, child: Container(color: RX.heat(3))),
+                    if (long > 0) Expanded(flex: long * 1000 ~/ total, child: Container(color: RX.heat(5))),
+                  ]),
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
-            Text('$short short · $mid mid · $long long',
-                style: const TextStyle(fontSize: 11.5, color: RX.fg3)),
+              const SizedBox(height: 6),
+              Text('$short × 2m · $mid × 5m · $long long', style: TextStyle(fontSize: 12, color: rx.fg3)),
+            ],
           ]),
         ),
-        const Icon(Icons.chevron_right, color: RX.fg3),
+        const SizedBox(width: 6),
+        Icon(CupertinoIcons.chevron_right, size: 16, color: rx.fg3),
       ]),
-    ))));
+    );
   }
 }
 
-class _Files extends StatelessWidget {
-  const _Files({required this.papers, required this.hasSyllabus, required this.onAdd});
-  final List<Paper> papers;
-  final bool hasSyllabus;
+class _Mock extends StatelessWidget {
+  const _Mock({required this.hasQuestions, required this.onOpen, required this.onAdd});
+  final bool hasQuestions;
+  final ValueChanged<ExamFormat> onOpen;
   final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(padding: const EdgeInsets.all(22), children: [
-      FilledButton.icon(onPressed: onAdd, icon: const Icon(Icons.add), label: const Text('Add material')),
-      const SizedBox(height: 18),
-      _FileLine(
-        icon: hasSyllabus ? Icons.check : Icons.info_outline,
-        color: hasSyllabus ? RX.ok : RX.warn,
-        title: 'Syllabus',
-        detail: hasSyllabus ? 'Units and topics saved' : 'Add it first so questions get units',
-      ),
-      for (final p in papers)
-        _FileLine(
-          icon: Icons.description_outlined,
-          color: RX.fg2,
-          title: p.title,
-          detail: '${p.sourceFileName ?? ''} · ${p.questions.length} questions',
-        ),
-    ]);
-  }
-}
-
-class _FileLine extends StatelessWidget {
-  const _FileLine({required this.icon, required this.color, required this.title, required this.detail});
-  final IconData icon;
-  final Color color;
-  final String title;
-  final String detail;
-
-  @override
-  Widget build(BuildContext context) {
+    final rx = context.rx;
+    if (!hasQuestions) {
+      return EmptyState(
+        icon: CupertinoIcons.doc_richtext,
+        title: 'Mock papers need past papers',
+        body: 'Add a few past papers and RepeatX builds MST and End Sem papers from what repeats most.',
+        action: 'Add material',
+        onAction: onAdd,
+      );
+    }
+    const blurbs = {
+      'mst1': 'Units 1–2 · 5 × 2 + any 4 of 5 × 5',
+      'mst2': 'Units 3–4 · 5 × 2 + any 4 of 5 × 5',
+      'endsem': 'All units · 10 × 2 + five 16-markers with (a) OR (b)',
+    };
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-            Text(detail, style: const TextStyle(fontSize: 12, color: RX.fg3)),
-          ]),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (final (i, f) in ExamFormat.presets.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: RXCard(
+              onTap: () => onOpen(f),
+              padding: const EdgeInsets.all(16),
+              child: Row(children: [
+                Container(
+                  width: 52,
+                  height: 64,
+                  decoration: ShapeDecoration(
+                    color: rx.paper,
+                    shape: RX.shape(r: 7),
+                    shadows: const [BoxShadow(color: Color(0x22000000), blurRadius: 8, offset: Offset(0, 3))],
+                  ),
+                  padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    for (final w in const [0.9, 0.6, 0.8, 0.5, 0.75])
+                      FractionallySizedBox(
+                        widthFactor: w,
+                        child: Container(
+                          height: 3,
+                          margin: const EdgeInsets.only(bottom: 6),
+                          decoration: BoxDecoration(color: rx.paperLine, borderRadius: BorderRadius.circular(2)),
+                        ),
+                      ),
+                  ]),
+                ),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(f.name, style: RX.serif(21, weight: 560, color: rx.fg)),
+                    const SizedBox(height: 4),
+                    Text(blurbs[f.id] ?? '', style: TextStyle(fontSize: 13, height: 1.35, color: rx.fg2)),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${f.totalMarks} marks · ${f.durationMinutes % 60 == 0 ? '${f.durationMinutes ~/ 60} hours' : '${f.durationMinutes} min'}',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: rx.tint),
+                    ),
+                  ]),
+                ),
+                Icon(CupertinoIcons.chevron_right, size: 16, color: rx.fg3),
+              ]),
+            ).enter(i),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            'Built from the questions your papers repeat most. Every question shows where it came from.',
+            style: TextStyle(fontSize: 13, height: 1.4, color: rx.fg3),
+          ),
         ),
       ]),
     );
   }
 }
 
-class _Formats extends StatelessWidget {
-  const _Formats({required this.onOpen, required this.hasQuestions});
-  final ValueChanged<ExamFormat> onOpen;
-  final bool hasQuestions;
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(22),
-      children: [
-        Text('Mock paper', style: RX.serif(24)),
-        const SizedBox(height: 4),
-        const Text('Built from the questions your papers repeat most, in the real format.',
-            style: TextStyle(fontSize: 12.5, color: RX.fg3)),
-        const SizedBox(height: 16),
-        for (final f in ExamFormat.presets)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Material(
-            color: RX.surface,
-            shape: RoundedRectangleBorder(side: const BorderSide(color: RX.line), borderRadius: BorderRadius.circular(13)),
-            child: InkWell(
-            borderRadius: BorderRadius.circular(13),
-            onTap: hasQuestions ? () => onOpen(f) : null,
-            child: Padding(
-            padding: const EdgeInsets.all(15),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(child: Text(f.name, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600))),
-                if (hasQuestions) const Icon(Icons.chevron_right, color: RX.fg3),
-              ]),
-              const SizedBox(height: 4),
-              Text(
-                'Units ${f.units.first}–${f.units.last} · ${f.totalMarks} marks · '
-                '${f.durationMinutes % 60 == 0 ? '${f.durationMinutes ~/ 60} h' : '${f.durationMinutes} min'}',
-                style: const TextStyle(fontSize: 12.5, color: RX.fg2),
-              ),
-              const SizedBox(height: 8),
-              for (final s in f.sections)
-                Text('${s.name} · ${s.printed} × ${s.marks}'
-                    '${s.choice == ChoiceKind.anyOf ? ', any ${s.answer}' : ''}'
-                    '${s.choice == ChoiceKind.internalOr ? ', (a) or (b)' : ''}'
-                    ' = ${s.attemptableMarks}',
-                    style: const TextStyle(fontSize: 12.5, color: Color(0xFFC6CCDA))),
-            ]),
-            ),
-            ),
-            ),
-          ),
-        if (!hasQuestions)
-          const Padding(
-            padding: EdgeInsets.only(top: 6),
-            child: Text('Add past papers first — mock papers are built from them.',
-                style: TextStyle(fontSize: 12.5, color: RX.fg3)),
-          ),
-      ],
-    );
-  }
-}
-
-class _Placeholder extends StatelessWidget {
-  const _Placeholder({required this.title, required this.body, this.action, this.onAction});
-  final String title;
-  final String body;
-  final String? action;
-  final VoidCallback? onAction;
+class _Files extends StatelessWidget {
+  const _Files({required this.papers, required this.syllabus, required this.onAdd});
+  final List<Paper> papers;
+  final Syllabus? syllabus;
+  final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: RX.surface,
-        border: Border.all(color: RX.line),
-        borderRadius: BorderRadius.circular(14),
+    final rx = context.rx;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const SectionLabel('Syllabus', padding: EdgeInsets.fromLTRB(20, 12, 20, 10)),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: GroupedList(children: [
+          GroupedRow(
+            leading: syllabus == null ? CupertinoIcons.circle : CupertinoIcons.checkmark_circle_fill,
+            title: syllabus == null ? 'Not added yet' : '${syllabus!.units.length} units',
+            subtitle: syllabus == null
+                ? 'Adding it lets every question be sorted into its unit and topic.'
+                : syllabus!.units.map((u) => u.title).join(' · '),
+            onTap: syllabus == null ? onAdd : null,
+          ),
+        ]),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: RX.serif(19)),
-        const SizedBox(height: 6),
-        Text(body, style: const TextStyle(fontSize: 13.5, height: 1.5, color: RX.fg2)),
-        if (action != null) ...[
-          const SizedBox(height: 14),
-          OutlinedButton(onPressed: onAction, child: Text(action!)),
-        ],
-      ]),
-    );
+      SectionLabel('Past papers · ${papers.length}'),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: papers.isEmpty
+            ? NoteBanner(text: 'No papers yet. Add MST and End Sem papers — photos and scans work.')
+            : GroupedList(children: [
+                for (final p in papers)
+                  GroupedRow(
+                    leading: CupertinoIcons.doc_text,
+                    title: p.title,
+                    subtitle: [
+                      '${p.questions.length} questions',
+                      if (p.sourceFileName != null) p.sourceFileName!,
+                    ].join(' · '),
+                  ),
+              ]),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+        child: PrimaryButton(label: 'Add material', icon: CupertinoIcons.add, onTap: onAdd),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+        child: Text('Notes and IMP lists you add are used to find answers and rank questions.',
+            style: TextStyle(fontSize: 12.5, color: rx.fg3)),
+      ),
+    ]);
   }
 }

@@ -1,13 +1,17 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../engine/answer_linker.dart';
 import '../main.dart';
 import '../models/note_chunk.dart';
 import '../models/question.dart';
 import '../theme.dart';
+import '../ui/components.dart';
 import '../widgets/evidence.dart';
 
-/// One repeated question: how often, where exactly, and every wording.
+/// One question: how often it was asked, where exactly, every wording, and
+/// where the answer is in the student's notes.
 class QuestionDetailScreen extends StatefulWidget {
   const QuestionDetailScreen({super.key, required this.cluster, required this.subjectId});
   final QuestionCluster cluster;
@@ -30,7 +34,7 @@ class _QuestionDetailScreenState extends State<QuestionDetailScreen> {
   Future<void> _findAnswer() async {
     final chunks = await ServicesScope.of(context).db.noteChunks(widget.subjectId);
     final c = widget.cluster;
-    // Search with the longest wording plus the topic: it carries the most terms.
+    // Search with every wording plus the topic: it carries the most terms.
     final longest = c.variants.reduce((a, b) => b.text.length > a.text.length ? b : a);
     final probe = Question(
       id: 'probe',
@@ -52,98 +56,131 @@ class _QuestionDetailScreenState extends State<QuestionDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cluster = widget.cluster;
-    final n = cluster.paperCount;
-    return Scaffold(
-      appBar: AppBar(),
-      body: ListView(padding: const EdgeInsets.fromLTRB(22, 4, 22, 28), children: [
-        Text(cluster.canonicalText, style: RX.serif(24)),
-        const SizedBox(height: 14),
-        Wrap(spacing: 7, runSpacing: 6, children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(color: RX.heat(n), borderRadius: BorderRadius.circular(7)),
-            child: Text(n <= 1 ? 'ASKED ONCE' : 'ASKED IN $n PAPERS',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1A0E08))),
-          ),
-          if (cluster.unit != null) SourceChip('Unit ${cluster.unit}'),
-          if (cluster.topic != null) SourceChip(cluster.topic!),
-        ]),
-        const SizedBox(height: 24),
-        const _Label('WHERE IT WAS ASKED'),
-        const SizedBox(height: 9),
-        Container(
-          decoration: BoxDecoration(
-            color: RX.surface,
-            border: Border.all(color: RX.line),
-            borderRadius: BorderRadius.circular(13),
-          ),
-          child: Column(children: [
-            for (final (i, q) in cluster.variants.indexed)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                decoration: i == cluster.variants.length - 1
-                    ? null
-                    : const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFF222838)))),
-                child: Row(children: [
-                  Expanded(
-                    child: Text(
-                      '${q.source.label}${q.year == null ? '' : ' ${q.year}'} · Q${q.number}',
-                      style: const TextStyle(fontSize: 13),
-                    ),
+    final rx = context.rx;
+    final c = widget.cluster;
+    final n = c.paperCount;
+    return LargeTitlePage(
+      title: n <= 1 ? 'Asked once' : 'Asked $n×',
+      trailing: BarButton(
+        icon: CupertinoIcons.doc_on_clipboard,
+        tooltip: 'Copy question',
+        onTap: () {
+          Clipboard.setData(ClipboardData(text: c.canonicalText));
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Question copied')));
+        },
+      ),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: RXCard(
+              color: rx.paper,
+              border: false,
+              padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(c.canonicalText, style: RX.serif(21, weight: 460, height: 1.3, color: rx.paperInk)),
+                const SizedBox(height: 14),
+                Wrap(spacing: 7, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: ShapeDecoration(color: RX.heat(n), shape: RX.shape(r: 7)),
+                    child: Text(n <= 1 ? 'ONCE' : '$n PAPERS',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.6, color: Color(0xFF1A0E08))),
                   ),
-                  Text(
-                    q.marks == 0 ? '—' : '${q.marks}${q.split.length > 1 ? ' · ${q.split.join('+')}' : ''}',
-                    style: TextStyle(fontSize: 13, color: q.marks >= 10 ? RX.accent : RX.fg2),
-                  ),
+                  if (c.unit != null) _PaperTag('Unit ${c.unit}'),
+                  if (c.topic != null) _PaperTag(c.topic!),
+                  _PaperTag('usually ${c.typicalMarks} marks'),
                 ]),
-              ),
-          ]),
+              ]),
+            ).enter(0),
+          ),
         ),
-        const SizedBox(height: 24),
-        const _Label('HOW IT WAS WORDED'),
-        const SizedBox(height: 9),
-        for (final q in cluster.variants)
-          Container(
-            margin: const EdgeInsets.only(bottom: 9),
-            padding: const EdgeInsets.all(13),
-            decoration: BoxDecoration(
-              color: RX.surface,
-              border: Border.all(color: RX.line),
-              borderRadius: BorderRadius.circular(11),
+        const SliverToBoxAdapter(child: SectionLabel('Answer in your notes')),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverToBoxAdapter(
+            child: AnimatedSwitcher(
+              duration: Motion.medium,
+              child: _links == null
+                  ? const Skeleton(height: 90, key: ValueKey('loading'))
+                  : !_hasNotes
+                      ? NoteBanner(
+                          key: const ValueKey('none'),
+                          icon: CupertinoIcons.book,
+                          text: 'Add your notes (Add material → notes) to see exactly where this is answered.',
+                        )
+                      : _links!.isEmpty
+                          ? NoteBanner(
+                              key: const ValueKey('miss'),
+                              icon: CupertinoIcons.search,
+                              text: 'Not found in your notes. It may be in a file you haven’t added yet.',
+                            )
+                          : Column(
+                              key: const ValueKey('links'),
+                              children: [for (final (i, l) in _links!.indexed) _AnswerCard(link: l, best: i == 0).enter(i)],
+                            ),
             ),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(
-                width: 54,
-                child: Text(q.chip, style: const TextStyle(fontSize: 11, color: RX.fg3)),
-              ),
-              Expanded(child: Text(q.text, style: RX.serif(14, weight: FontWeight.w400, color: const Color(0xFFC6CCDA)))),
+          ),
+        ),
+        const SliverToBoxAdapter(child: SectionLabel('Where it was asked')),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverToBoxAdapter(
+            child: GroupedList(children: [
+              for (final q in c.variants)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+                  child: Row(children: [
+                    Container(width: 8, height: 8, decoration: BoxDecoration(color: RX.heat(n), shape: BoxShape.circle)),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Text('${q.source.label}${q.year == null ? '' : ' ${q.year}'} · Q${q.number}',
+                          style: TextStyle(fontSize: 15, color: rx.fg)),
+                    ),
+                    MarksTag(q.marks),
+                  ]),
+                ),
             ]),
           ),
-        const SizedBox(height: 18),
-        const _Label('ANSWER IN YOUR NOTES'),
-        const SizedBox(height: 9),
-        if (_links == null)
-          const LinearProgressIndicator(minHeight: 2)
-        else if (!_hasNotes)
-          const Text('Add your notes (Files → Add material) to see where this is answered.',
-              style: TextStyle(fontSize: 13, color: RX.fg3))
-        else if (_links!.isEmpty)
-          const Text('Not found in your notes. It may be in a file you haven’t added yet.',
-              style: TextStyle(fontSize: 13, color: RX.fg3))
-        else
-          for (final (i, link) in _links!.indexed) _AnswerCard(link: link, best: i == 0),
-      ]),
+        ),
+        if (c.variants.map((q) => q.text).toSet().length > 1) ...[
+          const SliverToBoxAdapter(child: SectionLabel('How it was worded')),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.separated(
+              itemCount: c.variants.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (_, i) {
+                final q = c.variants[i];
+                return RXCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(q.chip, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: rx.fg3)),
+                    const SizedBox(height: 5),
+                    Text(q.text, style: RX.serif(15.5, weight: 420, height: 1.35, color: rx.fg)),
+                  ]),
+                );
+              },
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
 
-class _Label extends StatelessWidget {
-  const _Label(this.text);
+class _PaperTag extends StatelessWidget {
+  const _PaperTag(this.text);
   final String text;
   @override
-  Widget build(BuildContext context) => Text(text,
-      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1.5, color: RX.fg3));
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: ShapeDecoration(color: rx.paperLine.withValues(alpha: 0.6), shape: RX.shape(r: 7)),
+      child: Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: rx.paperSoft)),
+    );
+  }
 }
 
 class _AnswerCard extends StatelessWidget {
@@ -153,35 +190,33 @@ class _AnswerCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final rx = context.rx;
     final NoteChunk c = link.chunk;
     final snippet = c.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(15),
-      decoration: BoxDecoration(
-        color: best ? RX.paper : RX.surface,
-        border: best ? null : Border.all(color: RX.line),
-        borderRadius: BorderRadius.circular(13),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(
-            child: Text(c.fileName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: best ? RX.paperInk : RX.fg)),
-          ),
-          Text(c.location, style: TextStyle(fontSize: 12, color: best ? const Color(0xFF5A544E) : RX.fg2)),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: RXCard(
+        padding: const EdgeInsets.all(15),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(best ? CupertinoIcons.star_fill : CupertinoIcons.doc_text, size: 15, color: best ? rx.tint : rx.fg3),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(c.fileName,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: rx.fg)),
+            ),
+            Tag(c.location, color: best ? rx.tint : rx.fg2),
+          ]),
+          const SizedBox(height: 9),
+          Text(c.title, style: RX.serif(17, weight: 540, color: rx.fg)),
+          const SizedBox(height: 5),
+          Text(snippet.length > 240 ? '${snippet.substring(0, 237)}…' : snippet,
+              style: TextStyle(fontSize: 13.5, height: 1.45, color: rx.fg2)),
+          const SizedBox(height: 8),
+          Text(best ? 'Best match' : 'Also relevant',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: best ? rx.tint : rx.fg3)),
         ]),
-        const SizedBox(height: 6),
-        Text(c.title, style: RX.serif(16, color: best ? RX.paperInk : RX.fg)),
-        const SizedBox(height: 6),
-        Text(snippet.length > 220 ? '${snippet.substring(0, 217)}…' : snippet,
-            style: TextStyle(fontSize: 12.5, height: 1.45, color: best ? const Color(0xFF4A4540) : RX.fg2)),
-        const SizedBox(height: 6),
-        Text(best ? 'Best match' : 'Also relevant',
-            style: TextStyle(fontSize: 11.5, color: best ? const Color(0xFF7A3B1E) : RX.fg3)),
-      ]),
+      ),
     );
   }
 }

@@ -13,13 +13,14 @@ dependencies:
   flutter_secure_storage: ^9.2.2
   sqflite: ^2.3.3
   path: ^1.9.0
-  google_fonts: ^6.2.1
   file_selector: ^1.0.3
   archive: ^4.7.1
   pdfrx: ^2.6.5
   pdf: ^3.13.1
   printing: ^5.15.1
   google_mlkit_text_recognition: ^0.16.0
+  flutter_animate: ^4.5.2
+  image_picker: ^1.1.2
 
 dev_dependencies:
   flutter_test:
@@ -28,3 +29,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Newsreader
+      fonts:
+        - asset: assets/fonts/Newsreader.ttf
+        - asset: assets/fonts/Newsreader-Italic.ttf
+          style: italic

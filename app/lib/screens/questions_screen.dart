@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/question.dart';
 import '../theme.dart';
+import '../ui/components.dart';
 import '../widgets/evidence.dart';
 import 'question_detail_screen.dart';
 
@@ -9,33 +10,21 @@ enum MarksFilter { all, two, five, long }
 
 enum ExamFilter { all, endSem, mst, teacher }
 
-/// The question bank: every distinct question, most asked first.
-class QuestionsScreen extends StatefulWidget {
-  const QuestionsScreen({
-    super.key,
-    required this.questions,
-    required this.subjectId,
-    this.initialUnit,
-    this.topic,
-    this.title,
-    this.embedded = false,
-  });
+/// Every distinct question, most asked first, with unit / marks / exam filters.
+class QuestionList extends StatefulWidget {
+  const QuestionList({super.key, required this.questions, required this.subjectId, this.initialUnit, this.topic});
   final List<Question> questions;
   final String subjectId;
-
-  /// True inside the subject's Questions tab (no own app bar).
-  final bool embedded;
   final int? initialUnit;
 
-  /// When set, shows only this syllabus topic (opened from a unit's topic list).
+  /// Only this syllabus topic (opened from a unit's topic list).
   final String? topic;
-  final String? title;
 
   @override
-  State<QuestionsScreen> createState() => _QuestionsScreenState();
+  State<QuestionList> createState() => _QuestionListState();
 }
 
-class _QuestionsScreenState extends State<QuestionsScreen> {
+class _QuestionListState extends State<QuestionList> {
   late int? _unit = widget.initialUnit;
   MarksFilter _marks = MarksFilter.all;
   ExamFilter _exam = ExamFilter.all;
@@ -56,6 +45,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final rx = context.rx;
     final year = DateTime.now().year;
     final units = widget.questions.map((q) => q.unit).whereType<int>().toSet().toList()..sort();
     final pool = widget.questions.where((q) =>
@@ -65,76 +55,97 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final clusters = clusterByKey(pool).where(_marksOk).toList()
       ..sort((a, b) => b.score(year).compareTo(a.score(year)));
 
-    final body = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: EdgeInsets.fromLTRB(22, widget.embedded ? 16 : 0, 22, 12),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Expanded(child: Text(widget.title ?? 'Questions', style: RX.serif(28))),
-            Text('${clusters.length}', style: const TextStyle(fontSize: 12.5, color: RX.fg2)),
-          ]),
-        ),
-        SizedBox(
-          height: 40,
-          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 22), children: [
-            if (widget.topic == null) ...[
-              _chip('All units', _unit == null, () => setState(() => _unit = null)),
-              for (final u in units) _chip('Unit $u', _unit == u, () => setState(() => _unit = _unit == u ? null : u)),
-              const SizedBox(width: 10),
-            ],
-            for (final (f, label) in const [
-              (MarksFilter.two, '2m'),
-              (MarksFilter.five, '5m'),
-              (MarksFilter.long, '10–16m'),
-            ])
-              _chip(label, _marks == f, () => setState(() => _marks = _marks == f ? MarksFilter.all : f)),
-            const SizedBox(width: 10),
-            for (final (f, label) in const [
-              (ExamFilter.endSem, 'End Sem'),
-              (ExamFilter.mst, 'MSTs'),
-              (ExamFilter.teacher, 'IMP / bank'),
-            ])
-              _chip(label, _exam == f, () => setState(() => _exam = _exam == f ? ExamFilter.all : f)),
-          ]),
-        ),
-        const Divider(height: 18, color: RX.line),
-        Expanded(
-          child: clusters.isEmpty
-              ? const Center(child: Text('Nothing matches these filters.', style: TextStyle(color: RX.fg3)))
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 22),
-                  itemCount: clusters.length,
-                  itemBuilder: (context, i) => ClusterRow(
-                    cluster: clusters[i],
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => QuestionDetailScreen(cluster: clusters[i], subjectId: widget.subjectId),
-                    )),
-                  ),
-                ),
-        ),
-      ]);
-    return widget.embedded ? body : Scaffold(appBar: AppBar(), body: body);
-  }
+    Widget pill(String label, bool on, VoidCallback tap) => Padding(
+          padding: const EdgeInsets.only(right: 7),
+          child: FilterPill(label: label, selected: on, onTap: tap),
+        );
 
-  Widget _chip(String label, bool active, VoidCallback onTap) => Padding(
-        padding: const EdgeInsets.only(right: 7),
-        child: ChoiceChip(
-          label: Text(label),
-          selected: active,
-          onSelected: (_) => onTap(),
-          showCheckmark: false,
-          selectedColor: RX.paper,
-          backgroundColor: RX.raised,
-          labelStyle: TextStyle(fontSize: 12.5, color: active ? RX.paperInk : RX.fg2),
-          side: BorderSide(color: active ? Colors.transparent : RX.line),
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(
+        height: 38,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          children: [
+            if (widget.topic == null) ...[
+              pill('All units', _unit == null, () => setState(() => _unit = null)),
+              for (final u in units) pill('Unit $u', _unit == u, () => setState(() => _unit = _unit == u ? null : u)),
+              const SizedBox(width: 8),
+            ],
+            for (final (f, label) in const [(MarksFilter.two, '2 marks'), (MarksFilter.five, '5 marks'), (MarksFilter.long, '10–16')])
+              pill(label, _marks == f, () => setState(() => _marks = _marks == f ? MarksFilter.all : f)),
+            const SizedBox(width: 8),
+            for (final (f, label) in const [(ExamFilter.endSem, 'End Sem'), (ExamFilter.mst, 'MSTs'), (ExamFilter.teacher, 'IMP / bank')])
+              pill(label, _exam == f, () => setState(() => _exam = _exam == f ? ExamFilter.all : f)),
+          ],
         ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 8),
+        child: Text(
+          '${clusters.length} question${clusters.length == 1 ? '' : 's'} · ${clusters.where((c) => c.paperCount > 1).length} repeat',
+          style: TextStyle(fontSize: 13, color: rx.fg3),
+        ),
+      ),
+      AnimatedSwitcher(
+        duration: Motion.medium,
+        switchInCurve: Motion.curve,
+        child: clusters.isEmpty
+            ? Padding(
+                key: const ValueKey('empty'),
+                padding: const EdgeInsets.all(30),
+                child: Center(child: Text('Nothing matches these filters.', style: TextStyle(color: rx.fg3))),
+              )
+            : Padding(
+                key: ValueKey('$_unit$_marks$_exam'),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: RXCard(
+                  padding: EdgeInsets.zero,
+                  child: Column(children: [
+                    for (final (i, c) in clusters.indexed) ...[
+                      if (i > 0) Padding(padding: const EdgeInsets.only(left: 32), child: Divider(color: rx.separator)),
+                      ClusterRow(
+                        cluster: c,
+                        onTap: () => pushPage(context, QuestionDetailScreen(cluster: c, subjectId: widget.subjectId)),
+                      ),
+                    ],
+                  ]),
+                ),
+              ),
+      ),
+    ]);
+  }
+}
+
+/// The question list as its own page (from a unit or topic).
+class QuestionsScreen extends StatelessWidget {
+  const QuestionsScreen({
+    super.key,
+    required this.questions,
+    required this.subjectId,
+    this.initialUnit,
+    this.topic,
+    this.title,
+    this.previousTitle,
+  });
+  final List<Question> questions;
+  final String subjectId;
+  final int? initialUnit;
+  final String? topic;
+  final String? title;
+  final String? previousTitle;
+
+  @override
+  Widget build(BuildContext context) => LargeTitlePage(
+        title: title ?? 'Questions',
+        previousTitle: previousTitle,
+        slivers: [
+          const SliverToBoxAdapter(child: SizedBox(height: 8)),
+          SliverToBoxAdapter(
+            child: QuestionList(questions: questions, subjectId: subjectId, initialUnit: initialUnit, topic: topic),
+          ),
+        ],
       );
 }
 
-/// The question bank as a tab body.
-class QuestionsScreenBody extends StatelessWidget {
-  const QuestionsScreenBody({super.key, required this.questions, required this.subjectId});
-  final List<Question> questions;
-  final String subjectId;
-  @override
-  Widget build(BuildContext context) => QuestionsScreen(questions: questions, subjectId: subjectId, embedded: true);
-}

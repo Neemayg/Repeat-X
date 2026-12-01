@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
 
@@ -12,6 +13,7 @@ import '../models/subject.dart';
 import '../models/syllabus.dart';
 import '../services/paper_pdf.dart';
 import '../theme.dart';
+import '../ui/components.dart';
 import '../widgets/evidence.dart';
 import 'question_detail_screen.dart';
 
@@ -73,7 +75,7 @@ class _MockPaperScreenState extends State<MockPaperScreen> {
     final services = ServicesScope.of(context);
     final key = await services.keys.readKey();
     if (key == null || key.isEmpty) {
-      setState(() => _note = 'Add your Gemini key (key icon on Subjects) to draft questions.');
+      setState(() => _note = 'Drafting new questions needs Gemini — add a free key in Settings. Everything else works without it.');
       return;
     }
     final model = await services.keys.readModel();
@@ -133,92 +135,108 @@ class _MockPaperScreenState extends State<MockPaperScreen> {
     }
   }
 
-  void _open(QuestionCluster c) => Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => QuestionDetailScreen(cluster: c, subjectId: widget.subject.id),
-      ));
+  void _open(QuestionCluster c) => pushPage(context, QuestionDetailScreen(cluster: c, subjectId: widget.subject.id));
 
   @override
   Widget build(BuildContext context) {
+    final rx = context.rx;
     final gaps = _gapsLeft;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('${_format.name} mock', style: const TextStyle(fontSize: 16)),
-        actions: [
-          IconButton(
-            tooltip: 'Export PDF',
-            onPressed: _exporting ? null : _export,
-            icon: _exporting
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.picture_as_pdf_outlined),
-          ),
-        ],
-      ),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
-        Wrap(spacing: 8, children: [
-          for (final f in ExamFormat.presets)
-            ChoiceChip(
-              label: Text(f.name == 'End Semester' ? 'End Sem' : f.name),
-              selected: f.id == _format.id,
-              onSelected: (_) => setState(() {
-                _format = f;
-                _seed = 0;
-                _build();
-              }),
-            ),
-        ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          OutlinedButton.icon(
-            onPressed: () => setState(() {
-              _seed++;
-              _build();
-            }),
-            icon: const Icon(Icons.casino_outlined, size: 18),
-            label: const Text('New set'),
-          ),
-          const SizedBox(width: 8),
-          if (gaps > 0)
-            Expanded(
-              child: FilledButton.icon(
-                onPressed: _drafting ? null : _draftGaps,
-                icon: _drafting
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.auto_awesome_outlined, size: 18),
-                label: Text(_drafting ? 'Drafting…' : 'Draft $gaps gap${gaps == 1 ? '' : 's'}'),
+    return LargeTitlePage(
+      title: _format.name == 'End Semester' ? 'End Sem mock' : '${_format.name} mock',
+      trailing: _exporting
+          ? const Padding(padding: EdgeInsets.all(8), child: CupertinoActivityIndicator())
+          : BarButton(icon: CupertinoIcons.share, tooltip: 'Export PDF', onTap: _export),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          sliver: SliverToBoxAdapter(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Segmented<String>(
+                value: _format.id,
+                items: {for (final f in ExamFormat.presets) f.id: f.name == 'End Semester' ? 'End Sem' : f.name},
+                onChanged: (id) => setState(() {
+                  _format = ExamFormat.presets.firstWhere((f) => f.id == id);
+                  _seed = 0;
+                  _build();
+                }),
               ),
-            ),
-        ]),
-        Row(children: [
-          Text('Set ${_seed + 1}', style: const TextStyle(fontSize: 12.5, color: RX.fg3)),
-          const Spacer(),
-          const Text('Show sources', style: TextStyle(fontSize: 12.5, color: RX.fg2)),
-          Switch(value: _showSources, onChanged: (v) => setState(() => _showSources = v)),
-        ]),
-        if (_note != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Text(_note!, style: const TextStyle(fontSize: 12.5, color: RX.fg2)),
+              const SizedBox(height: 12),
+              Row(children: [
+                SoftButton(
+                  label: 'New set',
+                  icon: CupertinoIcons.shuffle,
+                  onTap: () => setState(() {
+                    _seed++;
+                    _build();
+                  }),
+                ),
+                const SizedBox(width: 8),
+                if (gaps > 0)
+                  Expanded(
+                    child: SoftButton(
+                      label: _drafting ? 'Drafting…' : 'Draft $gaps gap${gaps == 1 ? '' : 's'}',
+                      icon: CupertinoIcons.sparkles,
+                      busy: _drafting,
+                      expand: true,
+                      onTap: _draftGaps,
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 4),
+              Row(children: [
+                Text('Set ${_seed + 1}', style: TextStyle(fontSize: 13, color: rx.fg3)),
+                const Spacer(),
+                Text('Show sources', style: TextStyle(fontSize: 14, color: rx.fg2)),
+                const SizedBox(width: 6),
+                CupertinoSwitch(
+                  value: _showSources,
+                  activeTrackColor: rx.ok,
+                  onChanged: (v) {
+                    Haptics.tap();
+                    setState(() => _showSources = v);
+                  },
+                ),
+              ]),
+              AnimatedSize(
+                duration: Motion.medium,
+                curve: Motion.curve,
+                child: _note == null
+                    ? const SizedBox(width: double.infinity)
+                    : Padding(padding: const EdgeInsets.only(top: 6, bottom: 6), child: NoteBanner(text: _note!)),
+              ),
+              if (widget.questions.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: NoteBanner(text: 'Add past papers first — the mock paper is built from them.'),
+                ),
+              const SizedBox(height: 10),
+              AnimatedSwitcher(
+                duration: Motion.slow,
+                switchInCurve: Motion.curve,
+                transitionBuilder: (child, a) => FadeTransition(
+                  opacity: a,
+                  child: ScaleTransition(scale: Tween(begin: 0.97, end: 1.0).animate(a), child: child),
+                ),
+                child: _PaperSheet(
+                  key: ValueKey('${_format.id}#$_seed#${_drafts.length}'),
+                  subject: widget.subject.name,
+                  paper: _paper,
+                  drafts: _drafts,
+                  showSources: _showSources,
+                  onOpen: _open,
+                ),
+              ),
+            ]),
           ),
-        if (widget.questions.isEmpty)
-          const Padding(
-            padding: EdgeInsets.only(top: 20),
-            child: Text('Add past papers first — the mock paper is built from them.',
-                style: TextStyle(color: RX.fg3)),
-          ),
-        _PaperSheet(
-          subject: widget.subject.name,
-          paper: _paper,
-          drafts: _drafts,
-          showSources: _showSources,
-          onOpen: _open,
         ),
-      ]),
+      ],
     );
   }
 }
 
 class _PaperSheet extends StatelessWidget {
   const _PaperSheet({
+    super.key,
     required this.subject,
     required this.paper,
     required this.drafts,
@@ -231,7 +249,7 @@ class _PaperSheet extends StatelessWidget {
   final bool showSources;
   final ValueChanged<QuestionCluster> onOpen;
 
-  static const _ink = RX.paperInk;
+  static const _ink = Color(0xFF1B1815);
   static const _soft = Color(0xFF6A635B);
 
   @override
@@ -240,7 +258,7 @@ class _PaperSheet extends StatelessWidget {
     final time = f.durationMinutes % 60 == 0 ? '${f.durationMinutes ~/ 60} h' : '${f.durationMinutes} min';
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 20, 18, 22),
-      decoration: BoxDecoration(color: RX.paper, borderRadius: BorderRadius.circular(6)),
+      decoration: BoxDecoration(color: const Color(0xFFF4EFE4), borderRadius: BorderRadius.circular(6)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Center(child: Text(subject, textAlign: TextAlign.center, style: RX.serif(18, color: _ink))),
         const SizedBox(height: 2),
@@ -300,7 +318,7 @@ class _PaperSheet extends StatelessWidget {
                   padding: const EdgeInsets.only(bottom: 3),
                   child: Text(
                     '${p.label == null ? '' : '(${p.label}) '}${p.text}${parts.length > 1 ? '  [${p.marks}]' : ''}',
-                    style: RX.serif(14.5, weight: FontWeight.w400, color: _ink),
+                    style: RX.serif(14.5, weight: 400, color: _ink),
                   ),
                 ),
             if (parts.any((p) => p.isDraft))
