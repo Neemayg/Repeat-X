@@ -185,7 +185,7 @@ class OfflineReader {
       final m = _verbStart.firstMatch(line);
       if (m != null) {
         if (cur != null) out.add(cur);
-        cur = _RawQ(out.length + 1, null, section, line.substring(m.start(1)));
+        cur = _RawQ(out.length + 1, null, section, line.substring(m.end - m.group(1)!.length));
       } else if (cur != null && line.length > 3) {
         cur.text += ' $line';
       }
