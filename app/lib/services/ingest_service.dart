@@ -9,6 +9,7 @@ import '../engine/office_text.dart';
 import '../models/paper.dart';
 import '../models/question.dart';
 import '../models/syllabus.dart';
+import 'notes_service.dart';
 
 /// A file the student picked, with the kind they confirmed.
 class PickedFile {
@@ -66,8 +67,8 @@ class IngestService {
         FileKind.syllabus => await _syllabus(file, subjectId),
         FileKind.paper => await _paper(file, subjectId),
         FileKind.teacherImp || FileKind.questionBank => await _questionList(file, subjectId),
-        FileKind.notes || FileKind.other => const IngestOutcome(IngestStatus.skipped,
-            message: 'Saved for later — linking notes to questions comes in Phase 4.'),
+        FileKind.notes => await _notes(file, subjectId),
+        FileKind.other => const IngestOutcome(IngestStatus.skipped, message: 'Not used — change its type to use it.'),
       };
     } on GeminiException catch (e) {
       return IngestOutcome(IngestStatus.failed, message: e.message);
@@ -130,6 +131,20 @@ class IngestService {
     );
   }
 
+  Future<IngestOutcome> _notes(PickedFile f, String subjectId) async {
+    final r = await NotesService(db: db, gemini: gemini).ingest(
+      subjectId: subjectId,
+      fileName: f.name,
+      bytes: f.bytes,
+      unit: f.guess.unit,
+    );
+    return IngestOutcome(
+      IngestStatus.done,
+      message: '${r.chunks} pages indexed for answers'
+          '${r.picturePagesSkipped == 0 ? '' : ' · ${r.picturePagesSkipped} picture pages need a Gemini key'}',
+    );
+  }
+
   Future<IngestOutcome> _questionList(PickedFile f, String subjectId) async {
     final syllabus = await db.syllabus(subjectId);
     final text = f.mimeType == null ? officeText(f.bytes, fileName: f.name) : null;
@@ -159,6 +174,11 @@ class IngestService {
         ),
     ].where((q) => q.text.isNotEmpty).toList();
     await db.saveQuestions(subjectId, questions);
+    // Teacher IMP files usually carry the answers too — index them as notes.
+    if (f.kind == FileKind.teacherImp) {
+      await NotesService(db: db, gemini: gemini)
+          .ingest(subjectId: subjectId, fileName: f.name, bytes: f.bytes, unit: f.guess.unit);
+    }
     return IngestOutcome(IngestStatus.done,
         message: '${questions.length} questions added', questionCount: questions.length);
   }

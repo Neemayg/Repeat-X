@@ -14,12 +14,14 @@ class QuestionsScreen extends StatefulWidget {
   const QuestionsScreen({
     super.key,
     required this.questions,
+    required this.subjectId,
     this.initialUnit,
     this.topic,
     this.title,
     this.embedded = false,
   });
   final List<Question> questions;
+  final String subjectId;
 
   /// True inside the subject's Questions tab (no own app bar).
   final bool embedded;
@@ -104,7 +106,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   itemBuilder: (context, i) => ClusterRow(
                     cluster: clusters[i],
                     onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => QuestionDetailScreen(cluster: clusters[i]),
+                      builder: (_) => QuestionDetailScreen(cluster: clusters[i], subjectId: widget.subjectId),
                     )),
                   ),
                 ),
@@ -130,8 +132,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
 /// The question bank as a tab body.
 class QuestionsScreenBody extends StatelessWidget {
-  const QuestionsScreenBody({super.key, required this.questions});
+  const QuestionsScreenBody({super.key, required this.questions, required this.subjectId});
   final List<Question> questions;
+  final String subjectId;
   @override
-  Widget build(BuildContext context) => QuestionsScreen(questions: questions, embedded: true);
+  Widget build(BuildContext context) => QuestionsScreen(questions: questions, subjectId: subjectId, embedded: true);
 }

@@ -10,7 +10,8 @@ import 'questions_screen.dart';
 /// One unit: its mark mix, its topics ranked by how often they were asked,
 /// and the syllabus topics never asked so far.
 class UnitScreen extends StatelessWidget {
-  const UnitScreen({super.key, required this.unit, required this.questions, this.syllabusUnit});
+  const UnitScreen({super.key, required this.unit, required this.questions, required this.subjectId, this.syllabusUnit});
+  final String subjectId;
   final int unit;
   final List<Question> questions;
   final SyllabusUnit? syllabusUnit;
@@ -48,7 +49,7 @@ class UnitScreen extends StatelessWidget {
         for (final t in ranking)
           InkWell(
             onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => QuestionsScreen(questions: inUnit, topic: t.topic, title: t.topic),
+              builder: (_) => QuestionsScreen(questions: inUnit, subjectId: subjectId, topic: t.topic, title: t.topic),
             )),
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -95,7 +96,7 @@ class UnitScreen extends StatelessWidget {
         const SizedBox(height: 18),
         OutlinedButton(
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-            builder: (_) => QuestionsScreen(questions: questions, initialUnit: unit),
+            builder: (_) => QuestionsScreen(questions: questions, subjectId: subjectId, initialUnit: unit),
           )),
           child: const Text('All questions in this unit'),
         ),

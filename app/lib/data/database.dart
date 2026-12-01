@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../models/note_chunk.dart';
 import '../models/paper.dart';
 import '../models/question.dart';
 import '../models/subject.dart';
@@ -17,14 +18,16 @@ class AppDatabase {
     final dir = await getDatabasesPath();
     final db = await openDatabase(
       p.join(dir, 'repeatx.db'),
-      version: 2,
+      version: 3,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, _) async {
         await _createV1(db);
         await _createV2(db);
+        await _createV3(db);
       },
       onUpgrade: (db, from, to) async {
         if (from < 2) await _createV2(db);
+        if (from < 3) await _createV3(db);
       },
     );
     return AppDatabase._(db);
@@ -58,6 +61,35 @@ class AppDatabase {
       CREATE TABLE syllabi(
         subject_id TEXT PRIMARY KEY, json TEXT NOT NULL,
         FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
+  }
+
+  static Future<void> _createV3(Database db) async {
+    await db.execute('''
+      CREATE TABLE note_chunks(
+        id TEXT PRIMARY KEY, subject_id TEXT NOT NULL, file_name TEXT NOT NULL,
+        location TEXT NOT NULL, text TEXT NOT NULL, unit INTEGER, heading TEXT,
+        ord INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY(subject_id) REFERENCES subjects(id) ON DELETE CASCADE)''');
+    await db.execute('CREATE INDEX note_chunks_subject ON note_chunks(subject_id)');
+  }
+
+  // Notes
+
+  Future<List<NoteChunk>> noteChunks(String subjectId) async {
+    final rows = await _db.query('note_chunks', where: 'subject_id = ?', whereArgs: [subjectId], orderBy: 'file_name, ord');
+    return rows.map(NoteChunk.fromRow).toList();
+  }
+
+  /// Replaces every chunk of one file, so re-importing a file never duplicates it.
+  Future<void> replaceNoteChunks(String subjectId, String fileName, List<NoteChunk> chunks) async {
+    await _db.transaction((txn) async {
+      await txn.delete('note_chunks', where: 'subject_id = ? AND file_name = ?', whereArgs: [subjectId, fileName]);
+      final batch = txn.batch();
+      for (final c in chunks) {
+        batch.insert('note_chunks', c.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await batch.commit(noResult: true);
+    });
   }
 
   // Subjects

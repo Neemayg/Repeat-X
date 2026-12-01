@@ -87,6 +87,7 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
       builder: (_) => UnitScreen(
         unit: unit,
         questions: _questions,
+        subjectId: widget.subject.id,
         syllabusUnit: _syllabus?.units.where((u) => u.number == unit).firstOrNull,
       ),
     ));
@@ -135,7 +136,7 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
                 ),
                 _questions.isEmpty
                     ? const Center(child: Text('No questions yet.', style: TextStyle(color: RX.fg3)))
-                    : QuestionsScreenBody(questions: _questions),
+                    : QuestionsScreenBody(questions: _questions, subjectId: widget.subject.id),
                 const _Formats(),
                 _Files(papers: _papers, hasSyllabus: _syllabus != null, onAdd: _addMaterial),
               ]),

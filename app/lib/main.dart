@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pdfrx/pdfrx.dart';
 
 import 'data/database.dart';
 import 'data/key_store.dart';
@@ -8,6 +9,8 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // PDF text extraction for notes runs on the phone (PDFium).
+  await pdfrxFlutterInitialize();
   final services = Services(keys: KeyStore(), db: await AppDatabase.open());
   final hasKey = (await services.keys.readKey())?.isNotEmpty ?? false;
   runApp(RepeatXApp(services: services, startWithSubjects: hasKey));

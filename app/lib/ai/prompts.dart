@@ -120,6 +120,37 @@ const Map<String, Object?> questionListSchema = {
   'required': ['questions'],
 };
 
+/// Scanned or photographed notes (no text layer) -> searchable text per page.
+/// Only used for pages the phone could not read itself.
+String notesTranscriptionPrompt({List<int>? onlyPages, List<String>? imageLabels}) => '''
+These are a student's study notes (lecture slides, scanned or handwritten pages).
+For each ${imageLabels == null ? 'page' : 'image'} return:
+- page: ${imageLabels == null ? 'the page number in the document' : 'the number given in the label list below'}
+- heading: the page's title or main topic, as written
+- text: its content in plain words, up to 150 words — keep technical terms, definitions,
+  formula names and diagram labels. Transcribe; do not explain or add anything.
+Skip blank pages.
+${onlyPages == null ? '' : 'Only these pages: ${onlyPages.join(', ')}.\n'}${imageLabels == null ? '' : 'Images in order: ${imageLabels.join('; ')}.\n'}''';
+
+const Map<String, Object?> notesTranscriptionSchema = {
+  'type': 'OBJECT',
+  'properties': {
+    'pages': {
+      'type': 'ARRAY',
+      'items': {
+        'type': 'OBJECT',
+        'properties': {
+          'page': {'type': 'INTEGER'},
+          'heading': {'type': 'STRING', 'nullable': true},
+          'text': {'type': 'STRING'},
+        },
+        'required': ['page', 'text'],
+      },
+    },
+  },
+  'required': ['pages'],
+};
+
 /// Syllabus image/PDF -> unit/topic tree.
 const syllabusPrompt = '''
 This is a course syllabus. List every unit in order with its title and the topics
