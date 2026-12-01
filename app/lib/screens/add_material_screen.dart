@@ -54,14 +54,11 @@ class _AddMaterialScreenState extends State<AddMaterialScreen> {
     final services = ServicesScope.of(context);
     final key = await services.keys.readKey();
     if (!mounted) return;
-    if (key == null || key.isEmpty) {
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const KeyScreen()));
-      return;
-    }
     final model = await services.keys.readModel();
+    // No key: everything is read on the phone. A key only improves accuracy.
     final ingest = IngestService(
       db: services.db,
-      gemini: GeminiClient(apiKey: key, model: model ?? GeminiClient.defaultModel),
+      gemini: key == null || key.isEmpty ? null : GeminiClient(apiKey: key, model: model ?? GeminiClient.defaultModel),
     );
     setState(() => _busy = true);
     for (final f in IngestService.processingOrder(_files)) {
@@ -78,6 +75,7 @@ class _AddMaterialScreenState extends State<AddMaterialScreen> {
         break;
       }
     }
+    await ingest.dispose();
     if (mounted) setState(() => _busy = false);
   }
 

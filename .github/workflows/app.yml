@@ -28,16 +28,8 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate platform folders if missing
-        run: |
-          if [ ! -d android ]; then
-            flutter create . --project-name repeatx --org com.neemaygupta --platforms android,ios
-            rm -f test/widget_test.dart   # template test targets a counter app we don't have
-          fi
-          # Android's release lint crashes inside file_selector_android (a lint bug,
-          # NoSuchMethodError in JavaDocParser). Skip only that lint pass.
-          f=android/build.gradle.kts; [ -f "$f" ] || f=android/build.gradle
-          grep -q lintVital "$f" || printf '\nsubprojects {\n    tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }\n}\n' >> "$f"
+      - name: Generate platform folders
+        run: bash tool/prepare_platforms.sh
 
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
@@ -50,3 +42,20 @@ jobs:
         with:
           name: repeatx-apk
           path: app/build/app/outputs/flutter-apk/app-release.apk
+
+  # Checks the iPhone build compiles (no signing needed). Free on public repos.
+  ios:
+    runs-on: macos-latest
+    needs: build
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: bash tool/prepare_platforms.sh
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign

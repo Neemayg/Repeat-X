@@ -6,10 +6,12 @@ import '../data/database.dart';
 import '../engine/extraction.dart';
 import '../engine/file_kind.dart';
 import '../engine/office_text.dart';
+import '../engine/offline_reader.dart';
 import '../models/paper.dart';
 import '../models/question.dart';
 import '../models/syllabus.dart';
 import 'notes_service.dart';
+import 'ocr_service.dart';
 
 /// A file the student picked, with the kind they confirmed.
 class PickedFile {
@@ -41,12 +43,28 @@ class IngestOutcome {
   final int questionCount;
 }
 
-/// Reads one file with the student's Gemini key and stores the result.
-/// Order matters: syllabus first, so papers can be tagged with units.
+/// Reads one file and stores the result. With a Gemini key the model reads
+/// it (most accurate); without one everything runs on the phone: the file's
+/// own text or ML Kit OCR, then [OfflineReader]. Order matters: syllabus
+/// first, so papers can be tagged with units.
 class IngestService {
-  IngestService({required this.db, required this.gemini});
+  IngestService({required this.db, this.gemini, OcrService? ocr}) : _ocr = ocr;
   final AppDatabase db;
-  final GeminiClient gemini;
+  final GeminiClient? gemini;
+  OcrService? _ocr;
+  OcrService get ocr => _ocr ??= OcrService();
+
+  bool get usesAi => gemini != null;
+
+  Future<void> dispose() async => _ocr?.close();
+
+  /// All text in the file, read on the phone.
+  Future<String> _localText(PickedFile f) async {
+    final l = f.name.toLowerCase();
+    if (l.endsWith('.pdf')) return (await ocr.pdfPages(f.bytes)).join('\n');
+    if (f.mimeType != null) return ocr.image(f.bytes, extension: l.split('.').last);
+    return officeText(f.bytes, fileName: f.name) ?? '';
+  }
 
   /// Syllabus files first, then papers, then everything else.
   static List<PickedFile> processingOrder(List<PickedFile> files) {
@@ -84,13 +102,18 @@ class IngestService {
   }
 
   Future<IngestOutcome> _syllabus(PickedFile f, String subjectId) async {
-    final text = f.mimeType == null ? officeText(f.bytes, fileName: f.name) : null;
-    final json = await gemini.generateJson(
-      prompt: text == null ? syllabusPrompt : '$syllabusPrompt\n\n$text',
-      schema: syllabusSchema,
-      images: await _parts(f),
-    );
-    final syllabus = Syllabus.fromJson(json);
+    final Syllabus syllabus;
+    final g = gemini;
+    if (g == null) {
+      syllabus = OfflineReader.syllabusFrom(await _localText(f));
+    } else {
+      final text = f.mimeType == null ? officeText(f.bytes, fileName: f.name) : null;
+      syllabus = Syllabus.fromJson(await g.generateJson(
+        prompt: text == null ? syllabusPrompt : '$syllabusPrompt\n\n$text',
+        schema: syllabusSchema,
+        images: await _parts(f),
+      ));
+    }
     if (syllabus.units.isEmpty) {
       return const IngestOutcome(IngestStatus.failed, message: 'No units found in this file.');
     }
@@ -100,11 +123,18 @@ class IngestService {
 
   Future<IngestOutcome> _paper(PickedFile f, String subjectId) async {
     final syllabus = await db.syllabus(subjectId);
-    final json = await gemini.generateJson(
-      prompt: paperExtractionPrompt(syllabus: syllabus?.toPromptText()),
-      schema: paperExtractionSchema,
-      images: await _parts(f),
-    );
+    final g = gemini;
+    final json = g == null
+        ? OfflineReader(syllabus: syllabus).paper(await _localText(f), examHint: f.guess.exam, unitHint: f.guess.unit)
+        : await g.generateJson(
+            prompt: paperExtractionPrompt(syllabus: syllabus?.toPromptText()),
+            schema: paperExtractionSchema,
+            images: await _parts(f),
+          );
+    if (((json['questions'] as List?) ?? const []).isEmpty) {
+      return const IngestOutcome(IngestStatus.failed,
+          message: 'No questions found. Try a clearer photo, or add a Gemini key in Settings for better reading.');
+    }
     var paper = parsePaperExtraction(
       json,
       paperId: '${subjectId}_${DateTime.now().microsecondsSinceEpoch}',
@@ -132,7 +162,7 @@ class IngestService {
   }
 
   Future<IngestOutcome> _notes(PickedFile f, String subjectId) async {
-    final r = await NotesService(db: db, gemini: gemini).ingest(
+    final r = await NotesService(db: db, gemini: gemini, ocr: ocr).ingest(
       subjectId: subjectId,
       fileName: f.name,
       bytes: f.bytes,
@@ -141,7 +171,7 @@ class IngestService {
     return IngestOutcome(
       IngestStatus.done,
       message: '${r.chunks} pages indexed for answers'
-          '${r.picturePagesSkipped == 0 ? '' : ' · ${r.picturePagesSkipped} picture pages need a Gemini key'}',
+          '${r.picturePagesSkipped == 0 ? '' : ' · ${r.picturePagesSkipped} pages had no readable text'}',
     );
   }
 
@@ -151,12 +181,20 @@ class IngestService {
     if (f.mimeType == null && text == null) {
       return const IngestOutcome(IngestStatus.failed, message: 'Couldn’t open this file type.');
     }
-    final prompt = questionListPrompt(syllabus: syllabus?.toPromptText(), unitHint: f.guess.unit);
-    final json = await gemini.generateJson(
-      prompt: text == null ? prompt : '$prompt\n\nDocument:\n$text',
-      schema: questionListSchema,
-      images: await _parts(f),
-    );
+    final g = gemini;
+    final Map<String, Object?> json;
+    if (g == null) {
+      json = {
+        'questions': OfflineReader(syllabus: syllabus).questionList(text ?? await _localText(f), unitHint: f.guess.unit),
+      };
+    } else {
+      final prompt = questionListPrompt(syllabus: syllabus?.toPromptText(), unitHint: f.guess.unit);
+      json = await g.generateJson(
+        prompt: text == null ? prompt : '$prompt\n\nDocument:\n$text',
+        schema: questionListSchema,
+        images: await _parts(f),
+      );
+    }
     final source = f.kind == FileKind.teacherImp ? SourceKind.teacherImp : SourceKind.questionBank;
     final paperId = '${subjectId}_${DateTime.now().microsecondsSinceEpoch}';
     final items = ((json['questions'] as List?) ?? const []).cast<Map<String, Object?>>();
@@ -176,7 +214,7 @@ class IngestService {
     await db.saveQuestions(subjectId, questions);
     // Teacher IMP files usually carry the answers too — index them as notes.
     if (f.kind == FileKind.teacherImp) {
-      await NotesService(db: db, gemini: gemini)
+      await NotesService(db: db, gemini: gemini, ocr: ocr)
           .ingest(subjectId: subjectId, fileName: f.name, bytes: f.bytes, unit: f.guess.unit);
     }
     return IngestOutcome(IngestStatus.done,

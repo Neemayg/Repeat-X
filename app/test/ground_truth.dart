@@ -44,3 +44,12 @@ QuestionType _type(String t) => switch (t) {
       'fillBlank' => QuestionType.fillBlank,
       _ => QuestionType.theory,
     };
+
+/// The labelled syllabus, in the shape `Syllabus.fromJson` expects.
+List<Map<String, Object?>> loadCaoSyllabusJson() {
+  final data = jsonDecode(File('../eval/cao_ground_truth.json').readAsStringSync()) as Map<String, dynamic>;
+  return [
+    for (final u in (data['syllabus'] as List).cast<Map<String, dynamic>>())
+      {'number': u['unit'], 'title': u['title'], 'topics': u['topics']},
+  ];
+}

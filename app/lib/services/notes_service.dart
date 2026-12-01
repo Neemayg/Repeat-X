@@ -8,6 +8,7 @@ import '../data/database.dart';
 import '../engine/notes_chunker.dart';
 import '../engine/office_text.dart';
 import '../models/note_chunk.dart';
+import 'ocr_service.dart';
 
 /// Turns a notes file into searchable chunks.
 ///
@@ -15,9 +16,12 @@ import '../models/note_chunk.dart';
 /// text — for free. Only pictures (scans, photographed or handwritten pages,
 /// slides that are screenshots) go to Gemini, and only those pages.
 class NotesService {
-  NotesService({required this.db, this.gemini});
+  NotesService({required this.db, this.gemini, this.ocr});
   final AppDatabase db;
   final GeminiClient? gemini;
+
+  /// Used for picture pages when there is no Gemini key.
+  final OcrService? ocr;
 
   Future<NotesResult> ingest({
     required String subjectId,
@@ -30,7 +34,7 @@ class NotesService {
     var picturePagesLeft = 0;
 
     if (lower.endsWith('.pdf')) {
-      final pages = await _pdfPageTexts(bytes);
+      final pages = gemini == null && ocr != null ? await ocr!.pdfPages(bytes) : await _pdfPageTexts(bytes);
       final readable = chunksFromPages(subjectId: subjectId, fileName: fileName, pageTexts: pages, unit: unit);
       final missing = [for (var i = 0; i < pages.length; i++) if (!pageHasText(pages[i])) i + 1];
       final fromModel = missing.isEmpty ? <NoteChunk>[] : await _transcribePdf(subjectId, fileName, bytes, missing, unit);
@@ -41,8 +45,12 @@ class NotesService {
       final readable = chunksFromPages(
           subjectId: subjectId, fileName: fileName, pageTexts: texts, unit: unit, locationPrefix: 'slide');
       final missing = {for (var i = 0; i < texts.length; i++) if (!pageHasText(texts[i])) i + 1};
-      final fromModel = missing.isEmpty ? <NoteChunk>[] : await _transcribeSlides(subjectId, fileName, bytes, missing, unit);
-      if (missing.isNotEmpty && gemini == null) picturePagesLeft = missing.length;
+      final fromModel = missing.isEmpty
+          ? <NoteChunk>[]
+          : gemini == null
+              ? await _ocrSlides(subjectId, fileName, bytes, missing, unit)
+              : await _transcribeSlides(subjectId, fileName, bytes, missing, unit);
+      if (missing.isNotEmpty && gemini == null && ocr == null) picturePagesLeft = missing.length;
       chunks = [...readable, ...fromModel]..sort((a, b) => a.order.compareTo(b.order));
     } else if (lower.endsWith('.docx')) {
       final text = officeText(bytes, fileName: fileName) ?? '';
@@ -51,14 +59,20 @@ class NotesService {
       // A photo of notes.
       final mime = lower.endsWith('.png') ? 'image/png' : 'image/jpeg';
       chunks = gemini == null
-          ? const []
+          ? ocr == null
+              ? const []
+              : chunksFromPlainText(
+                  subjectId: subjectId,
+                  fileName: fileName,
+                  text: await ocr!.image(bytes, extension: lower.split('.').last),
+                  unit: unit)
           : _fromModel(subjectId, fileName, unit, 'photo',
               await gemini!.generateJson(
                 prompt: notesTranscriptionPrompt(),
                 schema: notesTranscriptionSchema,
                 images: [ImagePart(bytes, mimeType: mime)],
               ));
-      if (gemini == null) picturePagesLeft = 1;
+      if (gemini == null && ocr == null) picturePagesLeft = 1;
     }
 
     await db.replaceNoteChunks(subjectId, fileName, chunks);
@@ -130,6 +144,31 @@ class NotesService {
             );
     }
     return bySlide.values.toList();
+  }
+
+  /// Picture-only slides read with on-device OCR.
+  Future<List<NoteChunk>> _ocrSlides(
+      String subjectId, String fileName, Uint8List bytes, Set<int> slides, int? unit) async {
+    final o = ocr;
+    if (o == null) return const [];
+    final texts = <int, String>{};
+    for (final img in pptxSlideImages(bytes, slides: slides)) {
+      final t = await o.image(Uint8List.fromList(img.bytes), extension: img.mimeType.split('/').last);
+      texts[img.slide] = '${texts[img.slide] ?? ''}\n$t'.trim();
+    }
+    return [
+      for (final e in texts.entries)
+        if (pageHasText(e.value))
+          NoteChunk(
+            id: '$subjectId|$fileName|${e.key}',
+            subjectId: subjectId,
+            fileName: fileName,
+            location: 'slide ${e.key}',
+            text: e.value,
+            unit: unit,
+            order: e.key - 1,
+          ),
+    ];
   }
 
   List<NoteChunk> _fromModel(String subjectId, String fileName, int? unit, String prefix, Map<String, Object?> json) => [
