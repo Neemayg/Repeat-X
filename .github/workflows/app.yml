@@ -34,6 +34,10 @@ jobs:
             flutter create . --project-name repeatx --org com.neemaygupta --platforms android,ios
             rm -f test/widget_test.dart   # template test targets a counter app we don't have
           fi
+          # Android's release lint crashes inside file_selector_android (a lint bug,
+          # NoSuchMethodError in JavaDocParser). Skip only that lint pass.
+          f=android/build.gradle.kts; [ -f "$f" ] || f=android/build.gradle
+          grep -q lintVital "$f" || printf '\nsubprojects {\n    tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }\n}\n' >> "$f"
 
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
