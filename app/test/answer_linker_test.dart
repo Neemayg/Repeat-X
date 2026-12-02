@@ -76,7 +76,7 @@ void main() {
     final chunks = chunksFromPages(
       subjectId: 's',
       fileName: 'scan.pdf',
-      pageTexts: ['', 'Cache memory organisation and mapping functions explained', '  12  '],
+      pageTexts: ['', 'Cache memory organisation: direct, associative and set-associative mapping functions explained', '  12  '],
     );
     expect(chunks.map((c) => c.location), ['p. 2']);
   });

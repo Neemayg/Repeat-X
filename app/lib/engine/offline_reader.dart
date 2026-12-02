@@ -61,7 +61,8 @@ class OfflineReader {
     for (final q in r.questions) {
       var body = q.text.replaceAll(RegExp(r'\s+'), ' ').trim();
       var marks = 0;
-      final m = _marks.firstMatch(body);
+      if (exam == 'END_SEM' && q.n >= 11) marks = 16;
+      final m = marks > 0 ? null : _marks.firstMatch(body);
       if (m != null) {
         marks = int.parse(m.group(1) ?? m.group(2)!);
         body = body.substring(0, m.start).trim();
@@ -113,6 +114,12 @@ class OfflineReader {
     _RawQ? cur;
     var last = 0;
     var newSection = false;
+    // (a) OR (b): a "b)" only starts the alternative after an OR line (or, when
+    // OCR lost the OR, when it opens with its own part "i."). Otherwise it is a
+    // sub-item such as "b) Switches" and belongs to the current question.
+    var orPending = false;
+    final hasOr = text.split('\n').any((l) => _or.hasMatch(l.replaceAll(_noise, '').trim()));
+    final mainAlt = RegExp(r'^\s*\(?b\s*[\.,]?\s*\)\s*(?:i\b|\(i\))');
     void close() {
       if (cur != null && cur!.text.trim().isNotEmpty) out.add(cur!);
       cur = null;
@@ -126,19 +133,19 @@ class OfflineReader {
         close();
         sections.add(_Section('Part ${p.group(1)!.toUpperCase()}'));
         newSection = true;
+        final s = _spec.firstMatch(line); // "PART A:(5*1)" on one line
+        if (s != null) _applySpec(sections.last, s);
         continue;
       }
       final s = _spec.firstMatch(line);
       if (s != null && sections.isNotEmpty && sections.last.marks == 0 && line.length < 40) {
-        final a = int.parse(s.group(1)!), b = int.parse(s.group(2)!);
-        // "(2 × 10 = 20)" is marks × count; "(10 × 2)" is count × marks.
-        final marksFirst = a <= b || a <= 2;
-        sections.last
-          ..marks = marksFirst ? a : b
-          ..count = marksFirst ? b : a;
+        _applySpec(sections.last, s);
         continue;
       }
-      if (_or.hasMatch(line)) continue;
+      if (_or.hasMatch(line)) {
+        orPending = true;
+        continue;
+      }
       final q = _numbered.firstMatch(line);
       if (q != null) {
         final n = int.parse(q.group(1)!);
@@ -150,13 +157,20 @@ class OfflineReader {
           close();
           last = n;
           newSection = false;
+          orPending = false;
           cur = _RawQ(n, q.group(2), sections.isEmpty ? '' : sections.last.name, body);
           continue;
         }
       }
       final a = _alt.firstMatch(line);
-      if (a != null && cur != null) {
-        final section = cur!.section;
+      final c = cur;
+      final isAlt = a != null &&
+          c != null &&
+          ((a.group(1) == 'b' && c.alt != 'b' && (orPending || !hasOr || (c.alt == 'a' && mainAlt.hasMatch(line)))) ||
+              (a.group(1) == 'a' && c.alt == null && c.text.trim().length < 4));
+      if (isAlt) {
+        orPending = false;
+        final section = c!.section;
         close();
         cur = _RawQ(last, a.group(1), section, a.group(2) ?? '');
         continue;
@@ -284,6 +298,17 @@ class OfflineReader {
         if (w.contains('/')) return w.toUpperCase(); // I/O
         return '${w[0].toUpperCase()}${w.substring(1)}';
       }).join(' ');
+}
+
+void _applySpec(_Section section, RegExpMatch s) {
+  final a = int.parse(s.group(1)!), b = int.parse(s.group(2)!);
+  // "(2 × 10)" and "(10 × 2)" both mean 2-markers in Part A; "(3 × 5)" and
+  // "(16 × 5)" mean 5- and 16-markers in Part B. Short part: the smaller
+  // number is the marks; long part: the larger.
+  final long = section.name.endsWith('B');
+  section
+    ..marks = long ? math.max(a, b) : math.min(a, b)
+    ..count = long ? math.min(a, b) : math.max(a, b);
 }
 
 class _Section {

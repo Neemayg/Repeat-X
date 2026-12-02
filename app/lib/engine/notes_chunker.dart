@@ -4,7 +4,18 @@ import '../models/note_chunk.dart';
 /// photographed notes) and sent to Gemini instead.
 const minPageChars = 40;
 
-bool pageHasText(String text) => text.replaceAll(RegExp(r'[^A-Za-z]'), '').length >= minPageChars;
+/// True when a page's own text can be used. False for picture-only pages and
+/// for broken text layers: some PDFs have a font map that turns "SRM" into
+/// "p o j" — plenty of characters, no words. Those pages go to OCR instead.
+bool pageHasText(String text) {
+  if (text.replaceAll(RegExp(r'[^A-Za-z]'), '').length < minPageChars) return false;
+  final words = text.split(RegExp(r'\s+')).where((w) => RegExp(r'[A-Za-z]').hasMatch(w)).toList();
+  if (words.length < 8) return false;
+  if (words.where((w) => w.length == 1).length / words.length > 0.45) return false;
+  final long = words.where((w) => w.length >= 3).map((w) => w.toLowerCase()).toList();
+  if (long.isEmpty) return false;
+  return long.where((w) => RegExp(r'[aeiou]').hasMatch(w)).length / long.length >= 0.6;
+}
 
 /// One chunk per PDF page (or slide) that has real text.
 List<NoteChunk> chunksFromPages({

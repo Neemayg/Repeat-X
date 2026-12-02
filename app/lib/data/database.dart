@@ -102,7 +102,16 @@ class AppDatabase {
   Future<void> upsertSubject(Subject s) =>
       _db.insert('subjects', s.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
 
-  Future<void> deleteSubject(String id) => _db.delete('subjects', where: 'id = ?', whereArgs: [id]);
+  /// Removes the subject and everything stored under it.
+  Future<void> deleteSubject(String id) async {
+    for (final t in const ['questions', 'papers', 'syllabi', 'note_chunks', 'source_files']) {
+      await _db.delete(t, where: 'subject_id = ?', whereArgs: [id]);
+    }
+    await _db.delete('subjects', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<void> deletePaperQuestions(String paperId) =>
+      _db.delete('questions', where: 'id LIKE ?', whereArgs: ['$paperId/%']);
 
   // Syllabus
 

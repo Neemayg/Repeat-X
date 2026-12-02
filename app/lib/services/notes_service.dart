@@ -84,9 +84,8 @@ class NotesService {
     try {
       final out = <String>[];
       for (final page in doc.pages) {
-        // loadText() returns PdfPageText (2.x) or String depending on version.
-        final dynamic t = await page.loadText();
-        out.add(t is String ? t : ((t?.text as String?) ?? ''));
+        final PdfPageText? t = await page.loadText();
+        out.add(t?.fullText ?? '');
       }
       return out;
     } finally {

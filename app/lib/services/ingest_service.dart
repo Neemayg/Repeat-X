@@ -66,6 +66,22 @@ class IngestService {
     return officeText(f.bytes, fileName: f.name) ?? '';
   }
 
+  /// Reads a paper on the phone. A PDF's text layer can come out in table
+  /// order (cells jumbled), so when one was used the rendered pages are OCR'd
+  /// too and the version with more complete questions wins.
+  Future<Map<String, Object?>> _offlinePaper(PickedFile f, Syllabus? syllabus) async {
+    final reader = OfflineReader(syllabus: syllabus);
+    Map<String, Object?> read(String text) => reader.paper(text, examHint: f.guess.exam, unitHint: f.guess.unit);
+    final first = read(await _localText(f));
+    if (!f.name.toLowerCase().endsWith('.pdf') || !ocr.lastUsedTextLayer) return first;
+    final second = read((await ocr.pdfPages(f.bytes, ocrAll: true)).join('\n'));
+    int score(Map<String, Object?> j) {
+      final qs = (j['questions'] as List).cast<Map<String, Object?>>();
+      return qs.length + qs.where((q) => (q['marks'] as int? ?? 0) > 0).length;
+    }
+    return score(second) > score(first) ? second : first;
+  }
+
   /// Syllabus files first, then papers, then everything else.
   static List<PickedFile> processingOrder(List<PickedFile> files) {
     int rank(FileKind k) => switch (k) {
@@ -125,7 +141,7 @@ class IngestService {
     final syllabus = await db.syllabus(subjectId);
     final g = gemini;
     final json = g == null
-        ? OfflineReader(syllabus: syllabus).paper(await _localText(f), examHint: f.guess.exam, unitHint: f.guess.unit)
+        ? await _offlinePaper(f, syllabus)
         : await g.generateJson(
             prompt: paperExtractionPrompt(syllabus: syllabus?.toPromptText()),
             schema: paperExtractionSchema,
@@ -152,7 +168,9 @@ class IngestService {
       return IngestOutcome(IngestStatus.duplicate,
           message: 'Same paper as “${dup.sourceFileName ?? dup.title}” — counted once.');
     }
-    await db.savePaper(paper);
+    // Saved straight away so nothing is lost if the student leaves before
+    // reviewing; Review edits the same paper in place.
+    await confirmPaper(db, paper);
     return IngestOutcome(
       IngestStatus.done,
       paper: paper,
@@ -224,6 +242,8 @@ class IngestService {
   /// After review: the student's confirmed questions become analysable evidence.
   static Future<void> confirmPaper(AppDatabase db, Paper paper) async {
     await db.savePaper(paper, reviewed: true);
+    // Replace, not add: questions removed during review must disappear.
+    await db.deletePaperQuestions(paper.id);
     await db.saveQuestions(paper.subjectId, [for (final q in paper.questions) q.toQuestion(paper: paper)]);
   }
 }

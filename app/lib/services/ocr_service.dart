@@ -14,17 +14,29 @@ class OcrService {
   OcrService();
   final _recognizer = TextRecognizer(script: TextRecognitionScript.latin);
 
+  /// Whether the last [pdfPages] call used any page's own text layer.
+  bool lastUsedTextLayer = false;
+
   Future<void> close() => _recognizer.close();
 
   /// Text of each page of a PDF, OCR-ing pages that have no text layer.
-  Future<List<String>> pdfPages(Uint8List bytes, {bool ocrMissing = true}) async {
+  Future<List<String>> pdfPages(Uint8List bytes, {bool ocrMissing = true, bool ocrAll = false}) async {
     final doc = await PdfDocument.openData(bytes);
     try {
       final out = <String>[];
+      lastUsedTextLayer = false;
       for (final page in doc.pages) {
-        final dynamic t = await page.loadText();
-        var text = t is String ? t : ((t?.text as String?) ?? '');
-        if (!pageHasText(text) && ocrMissing) text = await _ocrPage(page);
+        var text = '';
+        if (!ocrAll) {
+          // Typed on purpose: a wrong field name must fail the build, not the reader.
+          final PdfPageText? t = await page.loadText();
+          text = t?.fullText ?? '';
+        }
+        if (ocrAll || (!pageHasText(text) && ocrMissing)) {
+          text = await _ocrPage(page);
+        } else {
+          lastUsedTextLayer = true;
+        }
         out.add(text);
       }
       return out;

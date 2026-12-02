@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:repeatx/engine/file_kind.dart';
+import 'package:repeatx/engine/notes_chunker.dart';
 import 'package:repeatx/engine/offline_reader.dart';
 import 'package:repeatx/models/syllabus.dart';
 
@@ -50,6 +51,8 @@ Introduction-Data transfer techniques- Bus Interface- Direct memory access.
 ''';
 
 void main() {
+  moreCases();
+
   test('syllabus photo text becomes units with titles and topics', () {
     final s = OfflineReader.syllabusFrom(syllabusOcr);
     expect(s.units.map((u) => u.number), [1, 2, 4, 5]);
@@ -116,6 +119,56 @@ UNIT 4
     // Measured in Python first: 53 of 67 answered (79%); 11 left blank.
     expect(answered, greaterThan(gt.length * 0.75));
     expect(right / answered, greaterThan(0.72));
+  });
+}
+
+// Cases found by running the reader on real CN papers (Semester 5).
+void moreCases() {
+  test('marks given on the PART line itself, short and long parts', () {
+    const t = '''
+MST-II
+PART A:(5*1)
+1. Which protocol is used to resolve an IPv4 address to a MAC address?
+2. What is the size of an IPv6 address?
+PART B:(3*5)
+3. Explain the count-to-infinity problem in distance vector routing.
+4. Describe the purpose of ARP and RARP.
+5. Explain the differences between IPv4 and IPv6.
+''';
+    final qs = (OfflineReader().paper(t)['questions'] as List).cast<Map<String, Object?>>();
+    expect(qs.take(2).map((q) => q['marks']), [1, 1]);
+    expect(qs.skip(2).map((q) => q['marks']), [5, 5, 5]);
+  });
+
+  test('End Sem: sub-items a) b) stay inside the question; lost OR still splits at "b) i."', () {
+    const t = '''
+End Semester Examination
+PART-B
+(16 * 5 = 80 Marks)
+14. a) i. Explain the process of routing and forwarding in a network. (8)
+ii. Discuss Path Vector Routing and Link State Routing. (8)
+b) i. Describe the function of various interconnecting devices:- (8)
+a) Hubs,
+b) Switches
+c) Bridges
+ii, Discuss the importance of routing tables. (8)
+15.a) (a) Explain the role and structure of the Domain Name System. (8)
+(b) Discuss the architecture and working of the World Wide Web. (8)
+OR
+b) i. Compare TCP and UDP protocols in detail. (8)
+''';
+    final qs = (OfflineReader().paper(t)['questions'] as List).cast<Map<String, Object?>>();
+    expect(qs.map((q) => q['number']), ['14a', '14b', '15a', '15b']);
+    expect(qs.every((q) => q['marks'] == 16), isTrue);
+    expect(qs[1]['text'] as String, contains('Switches'));
+    expect(qs[2]['text'] as String, contains('World Wide Web'));
+  });
+
+  test('a PDF text layer with a broken font map is treated as unreadable', () {
+    const garbled = 'p o j =r k f s b o p f q v =a b i e f J k ` o I = p l k b m ^ =å = o É Öá ë í ê ~ í á ç å = k ç K W= '
+        'j p q J N= _ K =q É Å Ü = E ` p b F s= =p É ã É ë í É ê = p ì Ä à É Å í =` ç Ç É W= ON ` p P MMP';
+    expect(pageHasText(garbled), isFalse);
+    expect(pageHasText('Explain the key design issues of the Data Link Layer and calculate the CRC for the given data.'), isTrue);
   });
 }
 
