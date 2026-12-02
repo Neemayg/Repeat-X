@@ -224,10 +224,13 @@ class _AddMaterialScreenState extends State<AddMaterialScreen> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text('$_questionsFound questions found', style: RX.serif(20, weight: 560, color: rx.fg)),
+                          Text(
+                            'Saved · ${_results.values.where((r) => r.status == IngestStatus.done).length} file${_results.values.where((r) => r.status == IngestStatus.done).length == 1 ? '' : 's'}, $_questionsFound questions',
+                            style: RX.serif(20, weight: 560, color: rx.fg),
+                          ),
                           const SizedBox(height: 2),
                           Text(
-                            _usedAi ? 'Read with Gemini.' : 'Read on this phone. Check each paper once — it takes a minute.',
+                            '${_usedAi ? 'Read with Gemini.' : 'Read on this phone.'} Find them under Files. Reviewing papers once improves accuracy.',
                             style: TextStyle(fontSize: 13, color: rx.fg2),
                           ),
                         ]),

@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../ai/gemini_client.dart';
+import '../data/database.dart';
 import '../main.dart';
 import '../models/exam_format.dart';
 import '../models/paper.dart';
@@ -33,6 +34,7 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
   Syllabus? _syllabus;
   List<Paper> _papers = const [];
   List<Question> _questions = const [];
+  List<SourceFile> _files = const [];
   bool _loaded = false;
   bool _hasKey = false;
   bool _grouping = false;
@@ -56,8 +58,10 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
       questions = await db.questions(widget.subject.id);
     }
     final hasKey = await services.keys.hasKey();
+    final files = await db.sourceFiles(widget.subject.id);
     if (!mounted) return;
     setState(() {
+      _files = files;
       _syllabus = syllabus;
       _papers = papers;
       _questions = questions;
@@ -86,6 +90,12 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
       _groupingNote = result.note ??
           '${result.repeatedQuestions} questions repeat across sources${result.usedModel ? ' (checked by Gemini)' : ''}.';
     });
+    await _load();
+  }
+
+  Future<void> _deleteFile(SourceFile f) async {
+    await ServicesScope.of(context).db.deleteSource(widget.subject.id, f);
+    Haptics.soft();
     await _load();
   }
 
@@ -183,7 +193,13 @@ class _SubjectHomeScreenState extends State<SubjectHomeScreen> {
                 child: QuestionList(questions: _questions, subjectId: widget.subject.id),
               ),
         _Tab.mock => _Mock(hasQuestions: _questions.isNotEmpty, onOpen: _openMock, onAdd: _addMaterial),
-        _Tab.files => _Files(papers: _papers, syllabus: _syllabus, onAdd: _addMaterial),
+        _Tab.files => _Files(
+            files: _files,
+            papers: _papers,
+            syllabus: _syllabus,
+            onAdd: _addMaterial,
+            onDelete: _deleteFile,
+          ),
       };
 }
 
@@ -467,53 +483,102 @@ class _Mock extends StatelessWidget {
 }
 
 class _Files extends StatelessWidget {
-  const _Files({required this.papers, required this.syllabus, required this.onAdd});
+  const _Files({required this.files, required this.papers, required this.syllabus, required this.onAdd, required this.onDelete});
+  final List<SourceFile> files;
   final List<Paper> papers;
   final Syllabus? syllabus;
   final VoidCallback onAdd;
+  final ValueChanged<SourceFile> onDelete;
+
+  static const _groups = [
+    ('syllabus', 'Syllabus', CupertinoIcons.list_number),
+    ('paper', 'Past papers', CupertinoIcons.doc_text),
+    ('teacherImp', 'IMP lists', CupertinoIcons.star),
+    ('questionBank', 'Question banks', CupertinoIcons.square_list),
+    ('notes', 'Notes', CupertinoIcons.book),
+    ('other', 'Notes', CupertinoIcons.book),
+  ];
 
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
+    if (files.isEmpty && papers.isEmpty && syllabus == null) {
+      return EmptyState(
+        icon: CupertinoIcons.folder,
+        title: 'No files yet',
+        body: 'Everything you add is saved on this phone and listed here.',
+        action: 'Add material',
+        onAction: onAdd,
+      );
+    }
+    final kinds = <String>[];
+    for (final g in _groups) {
+      if (!kinds.contains(g.$2)) kinds.add(g.$2);
+    }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const SectionLabel('Syllabus', padding: EdgeInsets.fromLTRB(20, 12, 20, 10)),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: GroupedList(children: [
-          GroupedRow(
-            leading: syllabus == null ? CupertinoIcons.circle : CupertinoIcons.checkmark_circle_fill,
-            title: syllabus == null ? 'Not added yet' : '${syllabus!.units.length} units',
-            subtitle: syllabus == null
-                ? 'Adding it lets every question be sorted into its unit and topic.'
-                : syllabus!.units.map((u) => u.title).join(' · '),
-            onTap: syllabus == null ? onAdd : null,
-          ),
-        ]),
-      ),
-      SectionLabel('Past papers · ${papers.length}'),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        child: papers.isEmpty
-            ? NoteBanner(text: 'No papers yet. Add MST and End Sem papers — photos and scans work.')
-            : GroupedList(children: [
-                for (final p in papers)
-                  GroupedRow(
-                    leading: CupertinoIcons.doc_text,
-                    title: p.title,
-                    subtitle: [
-                      '${p.questions.length} questions',
-                      if (p.sourceFileName != null) p.sourceFileName!,
-                    ].join(' · '),
+      for (final label in kinds) ...[
+        if (files.any((f) => _groups.any((g) => g.$1 == f.kind && g.$2 == label))) ...[
+          SectionLabel('$label · ${files.where((f) => _groups.any((g) => g.$1 == f.kind && g.$2 == label)).length}'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: RXCard(
+              padding: EdgeInsets.zero,
+              child: Column(children: [
+                for (final (i, f) in files.where((f) => _groups.any((g) => g.$1 == f.kind && g.$2 == label)).indexed) ...[
+                  if (i > 0) Padding(padding: const EdgeInsets.only(left: 50), child: Divider(color: rx.separator)),
+                  Dismissible(
+                    key: ValueKey(f.id),
+                    direction: DismissDirection.endToStart,
+                    confirmDismiss: (_) => showCupertinoDialog<bool>(
+                      context: context,
+                      builder: (ctx) => CupertinoAlertDialog(
+                        title: Text('Remove ${f.name}?'),
+                        content: const Text('Everything taken from this file will be removed too.'),
+                        actions: [
+                          CupertinoDialogAction(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                          CupertinoDialogAction(isDestructiveAction: true, onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+                        ],
+                      ),
+                    ),
+                    onDismissed: (_) => onDelete(f),
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 22),
+                      color: rx.danger,
+                      child: const Icon(CupertinoIcons.trash, color: Colors.white),
+                    ),
+                    child: GroupedRow(
+                      leading: _groups.firstWhere((g) => g.$1 == f.kind).$3,
+                      title: f.name,
+                      subtitle: f.summary,
+                    ),
                   ),
+                ],
               ]),
-      ),
+            ),
+          ),
+        ],
+      ],
+      if (syllabus != null && !files.any((f) => f.kind == 'syllabus')) ...[
+        const SectionLabel('Syllabus'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: GroupedList(children: [
+            GroupedRow(
+              leading: CupertinoIcons.list_number,
+              title: '${syllabus!.units.length} units',
+              subtitle: syllabus!.units.map((u) => u.title).join(' · '),
+            ),
+          ]),
+        ),
+      ],
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
         child: PrimaryButton(label: 'Add material', icon: CupertinoIcons.add, onTap: onAdd),
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-        child: Text('Notes and IMP lists you add are used to find answers and rank questions.',
+        child: Text('Saved on this phone. Swipe a file left to remove it and everything taken from it.',
             style: TextStyle(fontSize: 12.5, color: rx.fg3)),
       ),
     ]);

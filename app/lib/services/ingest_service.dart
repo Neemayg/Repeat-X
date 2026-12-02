@@ -43,8 +43,13 @@ class PickedFile {
 enum IngestStatus { waiting, reading, done, duplicate, skipped, failed }
 
 class IngestOutcome {
-  const IngestOutcome(this.status, {this.message, this.paper, this.issues = const [], this.questionCount = 0});
+  const IngestOutcome(this.status,
+      {this.message, this.paper, this.issues = const [], this.questionCount = 0, this.refId});
   final IngestStatus status;
+
+  /// Id of what this file produced (paper / question list), so the file can be
+  /// deleted later together with everything that came from it.
+  final String? refId;
   final String? message;
   final Paper? paper;
   final List<ReviewIssue> issues;
@@ -133,7 +138,7 @@ class IngestService {
 
   Future<IngestOutcome> ingest(PickedFile file, {required String subjectId}) async {
     try {
-      return switch (file.kind) {
+      final outcome = switch (file.kind) {
         FileKind.syllabus => await _syllabus(file, subjectId),
         FileKind.paper => await _paper(file, subjectId),
         FileKind.teacherImp || FileKind.questionBank => await _questionList(file, subjectId),
@@ -141,6 +146,19 @@ class IngestService {
         // Normally resolved by detectKinds first; read as notes if not.
         FileKind.other => await _notes(file, subjectId),
       };
+      // Remember every file that produced something, so the Files tab can
+      // show what was saved and the student can remove it later.
+      if (outcome.status == IngestStatus.done) {
+        await db.recordSource(
+          subjectId: subjectId,
+          name: file.name,
+          kind: file.kind.name,
+          refId: outcome.refId,
+          summary: outcome.message ?? '${outcome.questionCount} questions',
+          questionCount: outcome.questionCount,
+        );
+      }
+      return outcome;
     } on GeminiException catch (e) {
       return IngestOutcome(IngestStatus.failed, message: e.message);
     } catch (e) {
@@ -213,6 +231,7 @@ class IngestService {
       paper: paper,
       issues: validatePaper(paper),
       questionCount: paper.questions.length,
+      refId: paper.id,
     );
   }
 
@@ -266,6 +285,9 @@ class IngestService {
           topic: items[i]['topic'] as String?,
         ),
     ].where((q) => q.text.isNotEmpty).toList();
+    if (questions.isEmpty) {
+      return const IngestOutcome(IngestStatus.failed, message: 'No questions found in this file.');
+    }
     await db.saveQuestions(subjectId, questions);
     // Teacher IMP files usually carry the answers too — index them as notes.
     if (f.kind == FileKind.teacherImp) {
@@ -273,7 +295,7 @@ class IngestService {
           .ingest(subjectId: subjectId, fileName: f.name, bytes: f.bytes, unit: f.guess.unit);
     }
     return IngestOutcome(IngestStatus.done,
-        message: '${questions.length} questions added', questionCount: questions.length);
+        message: '${questions.length} questions added', questionCount: questions.length, refId: paperId);
   }
 
   /// After review: the student's confirmed questions become analysable evidence.

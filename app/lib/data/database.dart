@@ -110,6 +110,57 @@ class AppDatabase {
     await _db.delete('subjects', where: 'id = ?', whereArgs: [id]);
   }
 
+  // Files the student added (what each one produced).
+
+  Future<void> recordSource({
+    required String subjectId,
+    required String name,
+    required String kind,
+    String? refId,
+    required String summary,
+    int questionCount = 0,
+  }) =>
+      _db.insert(
+        'source_files',
+        {
+          'id': '$subjectId|$name',
+          'subject_id': subjectId,
+          'kind': kind,
+          'path': name,
+          'original_name': name,
+          'paper_id': refId,
+          'status': 'done',
+          'meta': jsonEncode({'summary': summary, 'questions': questionCount, 'added': DateTime.now().toIso8601String()}),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+
+  Future<List<SourceFile>> sourceFiles(String subjectId) async {
+    final rows = await _db.query('source_files', where: 'subject_id = ?', whereArgs: [subjectId]);
+    return [
+      for (final r in rows)
+        SourceFile(
+          id: r['id'] as String,
+          name: r['original_name'] as String? ?? r['path'] as String,
+          kind: r['kind'] as String,
+          refId: r['paper_id'] as String?,
+          meta: r['meta'] == null ? const {} : (jsonDecode(r['meta'] as String) as Map<String, Object?>),
+        ),
+    ]..sort((a, b) => (b.meta['added'] as String? ?? '').compareTo(a.meta['added'] as String? ?? ''));
+  }
+
+  /// Removes a file and everything that came from it.
+  Future<void> deleteSource(String subjectId, SourceFile f) async {
+    final ref = f.refId;
+    if (ref != null) {
+      await _db.delete('papers', where: 'id = ?', whereArgs: [ref]);
+      await deletePaperQuestions(ref);
+    }
+    if (f.kind == 'syllabus') await _db.delete('syllabi', where: 'subject_id = ?', whereArgs: [subjectId]);
+    await _db.delete('note_chunks', where: 'subject_id = ? AND file_name = ?', whereArgs: [subjectId, f.name]);
+    await _db.delete('source_files', where: 'id = ?', whereArgs: [f.id]);
+  }
+
   Future<void> deletePaperQuestions(String paperId) =>
       _db.delete('questions', where: 'id LIKE ?', whereArgs: ['$paperId/%']);
 
@@ -172,4 +223,14 @@ class AppDatabase {
     }
     await batch.commit(noResult: true);
   }
+}
+
+class SourceFile {
+  const SourceFile({required this.id, required this.name, required this.kind, this.refId, this.meta = const {}});
+  final String id;
+  final String name;
+  final String kind;
+  final String? refId;
+  final Map<String, Object?> meta;
+  String get summary => meta['summary'] as String? ?? '';
 }
