@@ -10,7 +10,8 @@ enum FileKind {
   questionBank('Question bank'),
   teacherImp('Teacher’s IMP list'),
   notes('Notes'),
-  other('Other');
+  /// Not clear from the name: the app reads the file and decides.
+  other('Auto-detect');
 
   const FileKind(this.label);
   final String label;
@@ -114,4 +115,30 @@ FileGuess guessFileKind(String path) {
     exam: exam,
     yearHint: kind == FileKind.paper ? yearHint : null,
   );
+}
+
+/// Decides what a file is from its text, for files whose name gave no clue.
+/// Checked on a real semester folder: syllabus, five past papers (typed,
+/// scanned and a cropped photo) and unit notes all came out right.
+FileKind kindFromText(String text, {required int pages}) {
+  final t = text.toLowerCase();
+  final head = t.length > 2000 ? t.substring(0, 2000) : t;
+  final units = RegExp(r'^\s*unit\s*[-–:.]?\s*([ivx]+|\d)\b', multiLine: true).allMatches(t).length;
+  final examHeader = RegExp(
+    r'max\.?\s*marks|duration\s*:|registration\s*no|roll\s*no|end\s*-?\s*sem|mid\s*-?\s*sem|\bmst\b|time\s*:\s*\d|answer\s+(?:all|any)',
+  ).hasMatch(head);
+  if (units >= 2 &&
+      RegExp(r'syllabus|course\s+content|course\s+outcome|course\s+objective').hasMatch(head) &&
+      !examHeader) {
+    return FileKind.syllabus;
+  }
+  if (units >= 3 && pages <= 3 && !examHeader) return FileKind.syllabus;
+  // Papers print a course-outcome code and a Bloom level beside each question,
+  // even when a photo crops the header off.
+  final clo = RegExp(r'\bclo\s*[-–]?\s*\d').allMatches(t).length;
+  final bloom = RegExp(r'\b(?:remember|understand|apply|analy[sz]e)\b').allMatches(t).length;
+  if ((examHeader || clo >= 2 || (clo >= 1 && bloom >= 2)) && pages <= 4) return FileKind.paper;
+  final numbered = RegExp(r'^\s*(?:q\.?\s*)?\d{1,2}\s*[\.\)]\s*\S', multiLine: true).allMatches(t).length;
+  if (numbered >= 6 && pages <= 8) return FileKind.questionBank;
+  return FileKind.notes;
 }

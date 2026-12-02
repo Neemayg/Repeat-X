@@ -56,4 +56,25 @@ void main() {
     expect(g.kind, FileKind.teacherImp);
     expect(g.unit, isNull);
   });
+
+  group('kind from content (names that give no clue)', () {
+    test('syllabus', () {
+      const t = 'COURSE CONTENTS\nUNIT-I\nINTRODUCTION\nOSI Reference Model, TCP/IP Model\nUNIT-II\nData Link Layer\n'
+          'Framing, CRC, Hamming codes\nUNIT-III\nNetwork Layer\nIPv4, IPv6, ARP';
+      expect(kindFromText(t, pages: 1), FileKind.syllabus);
+    });
+    test('paper with a header', () {
+      const t = 'SRM UNIVERSITY\nMST-II\nDuration: 1 Hr.   Max. Marks: 20\nPART A:(5*1)\n1. Which protocol resolves an IPv4 address?';
+      expect(kindFromText(t, pages: 1), FileKind.paper);
+    });
+    test('cropped photo of a paper: no header, but CLO codes and Bloom levels', () {
+      const t = '| Explain the working of SMTP, POP, and IMAP in email CLO-5 Understand\n'
+          'Compare and contrast TCP and UDP. | CLO-4\nWhat is DNS? Describe how the DNS hierarchy works.\n| Analyze';
+      expect(kindFromText(t, pages: 2), FileKind.paper);
+    });
+    test('long unit notes', () {
+      const t = 'Data Link Layer Design Issues\nThe data link layer takes packets from the network layer and encapsulates them into frames.';
+      expect(kindFromText(t, pages: 61), FileKind.notes);
+    });
+  });
 }

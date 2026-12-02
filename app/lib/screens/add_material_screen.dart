@@ -92,6 +92,16 @@ class _AddMaterialScreenState extends State<AddMaterialScreen> {
       _busy = true;
       _usedAi = ingest.usesAi;
     });
+    // Files whose name gave no clue are read and classified first, so a
+    // syllabus found this way still sorts the papers that follow.
+    final todo = _files.where((f) => _results[f]?.status != IngestStatus.done).toList();
+    if (todo.any((f) => f.kind == FileKind.other)) {
+      setState(() => _running.addAll(todo.where((f) => f.kind == FileKind.other)));
+      await ingest.detectKinds(todo, onDetected: (f) {
+        if (mounted) setState(() => _running.remove(f));
+      });
+      if (!mounted) return;
+    }
     for (final f in IngestService.processingOrder(_files)) {
       if (_results[f]?.status == IngestStatus.done) continue;
       setState(() => _running.add(f));
@@ -297,7 +307,16 @@ class _FileRow extends StatelessWidget {
     final status = outcome?.status;
     final checks = outcome?.issues.where((i) => i.level == IssueLevel.check).length ?? 0;
     final (Color color, String note) = switch (status) {
-      null => (rx.fg3, file.guess.unit != null ? 'Unit ${file.guess.unit}' : ''),
+      null => (
+          rx.fg3,
+          running && file.kind == FileKind.other
+              ? 'Reading to work out what this is…'
+              : [
+                  if (file.kind == FileKind.other) 'Will be read and sorted automatically',
+                  if (file.detected) 'Detected from its content',
+                  if (file.guess.unit != null) 'Unit ${file.guess.unit}',
+                ].join(' · ')
+        ),
       IngestStatus.done => (
           rx.ok,
           outcome!.message ?? '${outcome!.questionCount} questions${checks == 0 ? '' : ' · $checks to check'}'

@@ -21,6 +21,14 @@ class PickedFile {
   final FileGuess guess;
   FileKind kind;
 
+  /// Set when the kind was decided from the file's content.
+  bool detected = false;
+
+  /// Text read on the phone, kept so a file is never OCR'd twice.
+  String? cachedText;
+  bool cachedUsedTextLayer = false;
+  int pages = 1;
+
   String? get mimeType {
     final l = name.toLowerCase();
     if (l.endsWith('.pdf')) return 'application/pdf';
@@ -58,12 +66,40 @@ class IngestService {
 
   Future<void> dispose() async => _ocr?.close();
 
-  /// All text in the file, read on the phone.
+  /// All text in the file, read on the phone (once; cached on the file).
   Future<String> _localText(PickedFile f) async {
+    if (f.cachedText != null) return f.cachedText!;
     final l = f.name.toLowerCase();
-    if (l.endsWith('.pdf')) return (await ocr.pdfPages(f.bytes)).join('\n');
-    if (f.mimeType != null) return ocr.image(f.bytes, extension: l.split('.').last);
-    return officeText(f.bytes, fileName: f.name) ?? '';
+    String text;
+    if (l.endsWith('.pdf')) {
+      final pages = await ocr.pdfPages(f.bytes);
+      f
+        ..pages = pages.length
+        ..cachedUsedTextLayer = ocr.lastUsedTextLayer;
+      text = pages.join('\n');
+    } else if (f.mimeType != null) {
+      text = await ocr.image(f.bytes, extension: l.split('.').last);
+    } else {
+      text = officeText(f.bytes, fileName: f.name) ?? '';
+      f.pages = (text.length / 3000).ceil().clamp(1, 999);
+    }
+    return f.cachedText = text;
+  }
+
+  /// Files marked Auto-detect are read and classified by their content, so
+  /// none is skipped. Call before [processingOrder] so a detected syllabus
+  /// still goes first.
+  Future<void> detectKinds(List<PickedFile> files, {void Function(PickedFile)? onDetected}) async {
+    for (final f in files.where((f) => f.kind == FileKind.other)) {
+      try {
+        f
+          ..kind = kindFromText(await _localText(f), pages: f.pages)
+          ..detected = true;
+      } catch (_) {
+        f.kind = FileKind.notes;
+      }
+      onDetected?.call(f);
+    }
   }
 
   /// Reads a paper on the phone. A PDF's text layer can come out in table
@@ -73,7 +109,7 @@ class IngestService {
     final reader = OfflineReader(syllabus: syllabus);
     Map<String, Object?> read(String text) => reader.paper(text, examHint: f.guess.exam, unitHint: f.guess.unit);
     final first = read(await _localText(f));
-    if (!f.name.toLowerCase().endsWith('.pdf') || !ocr.lastUsedTextLayer) return first;
+    if (!f.name.toLowerCase().endsWith('.pdf') || !f.cachedUsedTextLayer) return first;
     final second = read((await ocr.pdfPages(f.bytes, ocrAll: true)).join('\n'));
     int score(Map<String, Object?> j) {
       final qs = (j['questions'] as List).cast<Map<String, Object?>>();
@@ -102,7 +138,8 @@ class IngestService {
         FileKind.paper => await _paper(file, subjectId),
         FileKind.teacherImp || FileKind.questionBank => await _questionList(file, subjectId),
         FileKind.notes => await _notes(file, subjectId),
-        FileKind.other => const IngestOutcome(IngestStatus.skipped, message: 'Not used — change its type to use it.'),
+        // Normally resolved by detectKinds first; read as notes if not.
+        FileKind.other => await _notes(file, subjectId),
       };
     } on GeminiException catch (e) {
       return IngestOutcome(IngestStatus.failed, message: e.message);
