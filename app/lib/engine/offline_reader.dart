@@ -150,9 +150,10 @@ class OfflineReader {
       if (q != null) {
         final n = int.parse(q.group(1)!);
         final body = q.group(3) ?? '';
-        // Accept the next number, allowing one lost to OCR — or a jump to
-        // where a new part starts (Part B begins at Q11 even if Q10 was missed).
-        final next = n > last && (n <= last + 2 || (newSection && n <= last + 8));
+        // Accept the next number, allowing one lost to OCR — or a jump where a
+        // part or the page starts (Part B begins at Q11 even if Q10 was missed;
+        // a photo of page 2 starts mid-paper).
+        final next = n > last && (n <= last + 2 || ((newSection || last == 0) && n <= last + 15));
         if (next && (body.length > 3 || q.group(2) != null)) {
           close();
           last = n;
