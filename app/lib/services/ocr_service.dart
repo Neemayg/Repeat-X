@@ -29,7 +29,7 @@ class OcrService {
         var text = '';
         if (!ocrAll) {
           // Typed on purpose: a wrong field name must fail the build, not the reader.
-          final PdfPageText? t = await page.loadText();
+          final t = await page.loadText(); // statically typed: fullText is checked by the compiler
           text = t?.fullText ?? '';
         }
         if (ocrAll || (!pageHasText(text) && ocrMissing)) {

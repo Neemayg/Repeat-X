@@ -4,6 +4,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import 'data/database.dart';
 import 'data/key_store.dart';
+import 'screens/splash_screen.dart';
 import 'screens/subjects_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'theme.dart';
@@ -67,7 +68,7 @@ class RepeatXApp extends StatelessWidget {
           themeMode: mode,
           themeAnimationDuration: Motion.medium,
           themeAnimationCurve: Motion.curve,
-          home: onboarded ? const SubjectsScreen() : const WelcomeScreen(),
+          home: SplashScreen(next: onboarded ? const SubjectsScreen() : const WelcomeScreen()),
         ),
       ),
     );

@@ -84,7 +84,7 @@ class NotesService {
     try {
       final out = <String>[];
       for (final page in doc.pages) {
-        final PdfPageText? t = await page.loadText();
+        final t = await page.loadText(); // statically typed: fullText is checked by the compiler
         out.add(t?.fullText ?? '');
       }
       return out;

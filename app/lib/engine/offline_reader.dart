@@ -170,7 +170,7 @@ class OfflineReader {
               (a.group(1) == 'a' && c.alt == null && c.text.trim().length < 4));
       if (isAlt) {
         orPending = false;
-        final section = c!.section;
+        final section = c.section;
         close();
         cur = _RawQ(last, a.group(1), section, a.group(2) ?? '');
         continue;
